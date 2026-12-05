@@ -202,22 +202,40 @@ pub fn window_event(
         // Ignore keyboard presses/releases during window focus/unfocus
         WindowEvent::KeyboardInput { is_synthetic, .. } if is_synthetic => None,
         WindowEvent::KeyboardInput { event, .. } => Some(Event::Keyboard({
+            // Android's key map turns Enter, Tab and Space into characters.
+            #[cfg(target_os = "android")]
+            let event = {
+                use winit::keyboard::{Key, NamedKey};
+
+                let mut event = event;
+                let named = match &event.logical_key {
+                    Key::Character(c) if c == "\n" || c == "\r" => Some(NamedKey::Enter),
+                    Key::Character(c) if c == "\t" => Some(NamedKey::Tab),
+                    Key::Character(c) if c == " " => Some(NamedKey::Space),
+                    _ => None,
+                };
+                if let Some(named) = named {
+                    event.logical_key = Key::Named(named);
+                }
+                event
+            };
+
             let key = {
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
                 {
                     use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
                     event.key_without_modifiers()
                 }
 
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(any(target_arch = "wasm32", target_os = "android"))]
                 {
-                    // TODO: Fix inconsistent API on Wasm
+                    // TODO: Fix inconsistent API on Wasm and Android
                     event.logical_key.clone()
                 }
             };
 
             let text = {
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
                 {
                     use crate::core::SmolStr;
                     use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
@@ -229,6 +247,20 @@ pub fn window_event(
                 {
                     // TODO: Fix inconsistent API on Wasm
                     event.text
+                }
+
+                // Android key events carry no text; a pressed character key is its own text.
+                #[cfg(target_os = "android")]
+                {
+                    match (&event.text, &event.logical_key, event.state) {
+                        (None, winit::keyboard::Key::Character(c), winit::event::ElementState::Pressed) => {
+                            Some(c.clone())
+                        }
+                        (None, winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space), winit::event::ElementState::Pressed) => {
+                            Some(" ".into())
+                        }
+                        (text, ..) => text.clone(),
+                    }
                 }
             }
             .filter(|text| !text.as_str().chars().any(is_private_use));

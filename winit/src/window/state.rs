@@ -18,6 +18,9 @@ where
     title: String,
     viewport: Viewport,
     surface_version: u64,
+    /// The bottom of the window the soft keyboard covers, in logical pixels.
+    #[cfg(target_os = "android")]
+    bottom_inset: f32,
     cursor_position: Option<winit::dpi::PhysicalPosition<f64>>,
     modifiers: winit::keyboard::ModifiersState,
     theme: Option<P::Theme>,
@@ -74,6 +77,8 @@ where
             title,
             viewport,
             surface_version: 0,
+            #[cfg(target_os = "android")]
+            bottom_inset: 0.0,
             cursor_position: None,
             modifiers: winit::keyboard::ModifiersState::default(),
             theme,
@@ -96,7 +101,25 @@ where
     }
 
     pub fn logical_size(&self) -> Size<f32> {
+        #[cfg(target_os = "android")]
+        {
+            let size = self.viewport.logical_size();
+            Size::new(size.width, (size.height - self.bottom_inset).max(1.0))
+        }
+
+        #[cfg(not(target_os = "android"))]
         self.viewport.logical_size()
+    }
+
+    /// Lays the interface out above the soft keyboard; true if that changed.
+    #[cfg(target_os = "android")]
+    pub fn set_bottom_inset(&mut self, inset: f32) -> bool {
+        if inset == self.bottom_inset {
+            return false;
+        }
+        self.bottom_inset = inset;
+        self.surface_version += 1;
+        true
     }
 
     pub fn scale(&self) -> renderer::Scale {

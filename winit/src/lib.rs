@@ -59,6 +59,28 @@ use crate::runtime::{Action, Task};
 
 use program::Program;
 
+/// Android entry support: the host hands its activity to iced before `run`.
+#[cfg(target_os = "android")]
+pub mod android {
+    pub use winit::platform::android::activity::{self, AndroidApp};
+
+    pub(crate) static APP: std::sync::OnceLock<AndroidApp> = std::sync::OnceLock::new();
+
+    /// Records the activity that every event loop of this process runs on.
+    pub fn set_app(app: AndroidApp) {
+        let _ = APP.set(app);
+    }
+
+    /// Bits of the logical height the status bar covers at the window's top.
+    pub(crate) static TOP_INSET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    /// The window's top the status bar covers, in logical pixels: the view
+    /// starts below it.
+    pub fn top_inset() -> f32 {
+        f32::from_bits(TOP_INSET.load(std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::mem::ManuallyDrop;
@@ -77,9 +99,20 @@ where
     let settings = program.settings();
     let window_settings = program.window();
 
-    let event_loop = EventLoop::with_user_event()
-        .build()
-        .expect("Create event loop");
+    let mut builder = EventLoop::with_user_event();
+
+    #[cfg(target_os = "android")]
+    {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+
+        let app = android::APP
+            .get()
+            .expect("iced_winit::android::set_app before run")
+            .clone();
+        let _ = builder.with_android_app(app);
+    }
+
+    let event_loop = builder.build().expect("Create event loop");
 
     let backend_settings = backend::Settings::from(&settings);
     let renderer_settings = renderer::Settings::from(&settings);
@@ -155,6 +188,15 @@ where
 
         #[cfg(target_arch = "wasm32")]
         canvas: Option<web_sys::HtmlCanvasElement>,
+
+        /// Android has no native window until the first `Resumed`: events
+        /// queue up without running the program, which would open its window.
+        #[cfg(target_os = "android")]
+        surface_ready: bool,
+
+        /// Android draws one window: every winit window is the same surface.
+        #[cfg(target_os = "android")]
+        window_open: bool,
     }
 
     let runner = Runner {
@@ -168,6 +210,12 @@ where
 
         #[cfg(target_arch = "wasm32")]
         canvas: None,
+
+        #[cfg(target_os = "android")]
+        surface_ready: false,
+
+        #[cfg(target_os = "android")]
+        window_open: false,
     };
 
     boot_span.finish();
@@ -183,6 +231,17 @@ where
                         .system_theme()
                         .map(conversion::theme_mode)
                         .unwrap_or_default(),
+                );
+            }
+
+            #[cfg(target_os = "android")]
+            if !self.surface_ready {
+                self.surface_ready = true;
+                self.process_event(
+                    event_loop,
+                    Event::EventLoopAwakened(winit::event::Event::NewEvents(
+                        winit::event::StartCause::Poll,
+                    )),
                 );
             }
         }
@@ -273,6 +332,11 @@ where
 
             self.sender.start_send(event).expect("Send event");
 
+            #[cfg(target_os = "android")]
+            if !self.surface_ready {
+                return;
+            }
+
             loop {
                 let poll = self.instance.as_mut().poll(&mut self.context);
 
@@ -304,6 +368,16 @@ where
                                 monitor,
                                 on_open,
                             } => {
+                                #[cfg(target_os = "android")]
+                                {
+                                    if self.window_open {
+                                        log::warn!("Android has one window; not opening `{title}`");
+                                        drop(on_open);
+                                        continue;
+                                    }
+                                    self.window_open = true;
+                                }
+
                                 let exit_on_close_request = settings.exit_on_close_request;
 
                                 let visible = settings.visible;
@@ -494,6 +568,9 @@ async fn run_instance<P>(
 
     let mut compositor = None;
     let mut events = Vec::new();
+    // The finger that acts as the mouse; others are only touch events.
+    #[cfg(target_os = "android")]
+    let mut mouse_finger: Option<u64> = None;
     let mut messages = Vec::new();
     let mut actions = 0;
 
@@ -1053,6 +1130,46 @@ async fn run_instance<P>(
                         } else {
                             window.state.update(&program, &window.raw, &window_event);
 
+                            // ponytail: the first finger also acts as the left mouse button,
+                            // as browsers do; the app reads gestures from the touch events.
+                            #[cfg(target_os = "android")]
+                            if let winit::event::WindowEvent::Touch(touch) = &window_event {
+                                use winit::event::TouchPhase;
+
+                                let position = touch
+                                    .location
+                                    .to_logical::<f32>(f64::from(window.state.scale_factor()));
+                                let position = crate::core::Point::new(position.x, position.y);
+                                let moved = crate::core::Event::Mouse(mouse::Event::CursorMoved { position });
+                                let button = |pressed| {
+                                    crate::core::Event::Mouse(if pressed {
+                                        mouse::Event::ButtonPressed(mouse::Button::Left)
+                                    } else {
+                                        mouse::Event::ButtonReleased(mouse::Button::Left)
+                                    })
+                                };
+
+                                match touch.phase {
+                                    TouchPhase::Started if mouse_finger.is_none() => {
+                                        mouse_finger = Some(touch.id);
+                                        events.push((id, moved));
+                                        events.push((id, button(true)));
+                                    }
+                                    TouchPhase::Moved if mouse_finger == Some(touch.id) => {
+                                        events.push((id, moved));
+                                    }
+                                    TouchPhase::Ended | TouchPhase::Cancelled
+                                        if mouse_finger == Some(touch.id) =>
+                                    {
+                                        mouse_finger = None;
+                                        window.tapped(position);
+                                        events.push((id, moved));
+                                        events.push((id, button(false)));
+                                    }
+                                    _ => {}
+                                }
+                            }
+
                             if let Some(event) = conversion::window_event(
                                 window_event,
                                 window.state.scale_factor(),
@@ -1066,6 +1183,36 @@ async fn run_instance<P>(
                         if actions > 0 {
                             proxy.free_slots(actions);
                             actions = 0;
+                        }
+
+                        // winit does not report the content rect, which shrinks above the
+                        // soft keyboard; read it here, where its change wakes the loop.
+                        #[cfg(target_os = "android")]
+                        for (id, window) in window_manager.iter_mut() {
+                            use winit::platform::android::WindowExtAndroid;
+
+                            let rect = window.raw.content_rect();
+                            let height = window.state.physical_size().height as i32;
+                            let inset = if rect.bottom > 0 && rect.bottom < height {
+                                (height - rect.bottom) as f32 / window.state.scale_factor()
+                            } else {
+                                0.0
+                            };
+                            let top = rect.top.max(0) as f32 / window.state.scale_factor();
+                            let top_changed = android::TOP_INSET
+                                .swap(top.to_bits(), std::sync::atomic::Ordering::Relaxed)
+                                != top.to_bits();
+
+                            if window.state.set_bottom_inset(inset) | top_changed {
+                                log::debug!("content rect {rect:?}: insets top {top}, bottom {inset}");
+                                events.push((
+                                    id,
+                                    crate::core::Event::Window(crate::core::window::Event::Resized(
+                                        window.state.logical_size(),
+                                    )),
+                                ));
+                                window.raw.request_redraw();
+                            }
                         }
 
                         if events.is_empty() && messages.is_empty() && window_manager.is_idle() {

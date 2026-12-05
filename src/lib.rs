@@ -473,6 +473,9 @@
 )]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 use iced_widget::renderer;
+#[cfg(target_os = "android")]
+pub use iced_winit::android;
+
 use iced_winit as shell;
 use iced_winit::core;
 use iced_winit::program;

@@ -89,6 +89,8 @@ where
                 redraw_at: None,
                 preedit: None,
                 ime_state: None,
+                #[cfg(target_os = "android")]
+                last_tap: None,
             },
         );
 
@@ -186,6 +188,10 @@ where
     pub redraw_at: Option<Instant>,
     preedit: Option<Preedit<P::Renderer>>,
     ime_state: Option<(Rectangle, input_method::Purpose)>,
+    /// Where the last finger lifted: the soft keyboard opens only for a tap
+    /// on the text being edited, not whenever a field takes focus.
+    #[cfg(target_os = "android")]
+    last_tap: Option<Point>,
 }
 
 impl<P, C> Window<P, C>
@@ -279,8 +285,26 @@ where
         }
     }
 
+    /// A finger lifted at `position`: open the soft keyboard if it tapped the
+    /// text being edited.
+    #[cfg(target_os = "android")]
+    pub fn tapped(&mut self, position: Point) {
+        self.last_tap = Some(position);
+        if let Some((cursor, _)) = self.ime_state {
+            if tapped_on(cursor, position) {
+                self.raw.set_ime_allowed(true);
+            }
+        }
+    }
+
     fn enable_ime(&mut self, cursor: Rectangle, purpose: input_method::Purpose) {
+        #[cfg(not(target_os = "android"))]
         if self.ime_state.is_none() {
+            self.raw.set_ime_allowed(true);
+        }
+
+        #[cfg(target_os = "android")]
+        if self.ime_state.is_none() && self.last_tap.is_some_and(|tap| tapped_on(cursor, tap)) {
             self.raw.set_ime_allowed(true);
         }
 
@@ -303,6 +327,14 @@ where
 
         self.preedit = None;
     }
+}
+
+/// The tap landed on the line of the caret `cursor`.
+// ponytail: the caret line stands in for the field's bounds, which the
+// input method request does not carry.
+#[cfg(target_os = "android")]
+fn tapped_on(cursor: Rectangle, tap: Point) -> bool {
+    (tap.y - (cursor.y + cursor.height / 2.0)).abs() <= cursor.height.max(8.0)
 }
 
 struct Preedit<Renderer>
