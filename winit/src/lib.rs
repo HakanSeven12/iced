@@ -243,7 +243,16 @@ where
                         winit::event::StartCause::Poll,
                     )),
                 );
+            } else {
+                // Back from the background: the native window is a new one.
+                self.process_event(event_loop, Event::EventLoopAwakened(winit::event::Event::Resumed));
             }
+        }
+
+        /// Android takes the native window away in the background.
+        #[cfg(target_os = "android")]
+        fn suspended(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+            self.process_event(event_loop, Event::EventLoopAwakened(winit::event::Event::Suspended));
         }
 
         fn new_events(
@@ -565,6 +574,9 @@ async fn run_instance<P>(
 
     let mut window_manager = window::Manager::new();
     let mut is_window_opening = !is_daemon;
+    // Android: in the background, without a native window to draw on.
+    #[cfg(target_os = "android")]
+    let mut suspended = false;
 
     let mut compositor = None;
     let mut events = Vec::new();
@@ -789,6 +801,23 @@ async fn run_instance<P>(
                                 control_sender.start_send(Control::ChangeFlow(ControlFlow::Wait));
                         }
                     }
+                    #[cfg(target_os = "android")]
+                    event::Event::Suspended => suspended = true,
+                    #[cfg(target_os = "android")]
+                    event::Event::Resumed => {
+                        suspended = false;
+                        if let Some(compositor) = compositor.as_mut() {
+                            for (_id, window) in window_manager.iter_mut() {
+                                let size = window.state.physical_size();
+                                window.surface = compositor.create_surface(
+                                    window.raw.clone(),
+                                    size.width,
+                                    size.height,
+                                );
+                                window.raw.request_redraw();
+                            }
+                        }
+                    }
                     event::Event::PlatformSpecific(event::PlatformSpecific::MacOS(
                         event::MacOS::ReceivedUrl(url),
                     )) => {
@@ -823,6 +852,12 @@ async fn run_instance<P>(
                         event: event::WindowEvent::RedrawRequested,
                         ..
                     } => {
+                        // No surface to draw on in the background.
+                        #[cfg(target_os = "android")]
+                        if suspended {
+                            continue;
+                        }
+
                         let Some(mut current_compositor) = compositor.as_mut() else {
                             continue;
                         };
