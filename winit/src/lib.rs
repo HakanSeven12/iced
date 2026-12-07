@@ -1064,13 +1064,19 @@ async fn run_instance<P>(
                                     panic!("{error:?}");
                                 }
                                 compositor::SurfaceError::Outdated
-                                | compositor::SurfaceError::Lost => {
+                                | compositor::SurfaceError::Lost
+                                | compositor::SurfaceError::Other => {
                                     present_span.finish();
 
-                                    // Reconfigure surface and try redrawing
+                                    // Reconfigure surface and try redrawing.
+                                    // A generic acquire error (e.g. a Vulkan
+                                    // driver refusing the next image after an
+                                    // Alt-Tab) does not clear by retrying the
+                                    // same surface, so it is recreated too.
                                     let physical_size = window.state.physical_size();
 
-                                    if error == compositor::SurfaceError::Lost {
+                                    if error != compositor::SurfaceError::Outdated {
+                                        log::warn!("Recreating surface after {error:?}.");
                                         window.surface = current_compositor.create_surface(
                                             window.raw.clone(),
                                             physical_size.width,
