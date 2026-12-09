@@ -2,7 +2,6 @@ use crate::core::{Size, Transformation};
 use crate::graphics;
 
 use std::num::NonZeroU64;
-use std::sync::{Arc, RwLock};
 
 #[derive(Debug, Clone)]
 pub struct Pipeline {
@@ -12,7 +11,6 @@ pub struct Pipeline {
     constant_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     sample_count: u32,
-    targets: Arc<RwLock<Option<Targets>>>,
 }
 
 impl Pipeline {
@@ -113,51 +111,7 @@ impl Pipeline {
             constant_layout,
             texture_layout,
             sample_count: antialiasing.sample_count(),
-            targets: Arc::new(RwLock::new(None)),
         }
-    }
-
-    fn targets(&self, device: &wgpu::Device, region_size: Size<u32>) -> Targets {
-        let mut targets = self.targets.write().expect("Write MSAA targets");
-
-        match targets.as_mut() {
-            Some(targets)
-                if region_size.width <= targets.size.width
-                    && region_size.height <= targets.size.height => {}
-            _ => {
-                *targets = Some(Targets::new(
-                    device,
-                    self.format,
-                    &self.texture_layout,
-                    self.sample_count,
-                    region_size,
-                ));
-            }
-        }
-
-        targets.as_ref().unwrap().clone()
-    }
-
-    pub fn render_pass<'a>(&self, encoder: &'a mut wgpu::CommandEncoder) -> wgpu::RenderPass<'a> {
-        let targets = self.targets.read().expect("Read MSAA targets");
-        let targets = targets.as_ref().unwrap();
-
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("iced_wgpu.triangle.render_pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &targets.attachment,
-                depth_slice: None,
-                resolve_target: Some(&targets.resolve),
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        })
     }
 }
 
@@ -237,10 +191,15 @@ struct Ratio {
     _padding: [f32; 2],
 }
 
+/// The per-window part of the MSAA pass. The targets live here, not in the
+/// shared [`Pipeline`]: with one set shared by every window, a window could
+/// blit another window's triangles (seen on OpenGL, where a dialog's canvas
+/// showed up in the main window).
 pub struct State {
     ratio: wgpu::Buffer,
     constants: wgpu::BindGroup,
     last_ratio: Option<Ratio>,
+    targets: Option<Targets>,
 }
 
 impl State {
@@ -271,6 +230,7 @@ impl State {
             ratio,
             constants,
             last_ratio: None,
+            targets: None,
         }
     }
 
@@ -282,7 +242,21 @@ impl State {
         pipeline: &Pipeline,
         region_size: Size<u32>,
     ) -> Transformation {
-        let targets = pipeline.targets(device, region_size);
+        let grow = self.targets.as_ref().is_none_or(|targets| {
+            region_size.width > targets.size.width || region_size.height > targets.size.height
+        });
+
+        if grow {
+            self.targets = Some(Targets::new(
+                device,
+                pipeline.format,
+                &pipeline.texture_layout,
+                pipeline.sample_count,
+                region_size,
+            ));
+        }
+
+        let targets = self.targets.as_ref().expect("MSAA targets");
 
         let ratio = Ratio {
             u: region_size.width as f32 / targets.size.width as f32,
@@ -303,6 +277,27 @@ impl State {
         }
 
         Transformation::orthographic(targets.size.width, targets.size.height)
+    }
+
+    pub fn render_pass<'a>(&self, encoder: &'a mut wgpu::CommandEncoder) -> wgpu::RenderPass<'a> {
+        let targets = self.targets.as_ref().expect("MSAA targets");
+
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("iced_wgpu.triangle.render_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &targets.attachment,
+                depth_slice: None,
+                resolve_target: Some(&targets.resolve),
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        })
     }
 
     pub fn render(
@@ -332,13 +327,7 @@ impl State {
         render_pass.set_bind_group(0, &self.constants, &[]);
         render_pass.set_bind_group(
             1,
-            &pipeline
-                .targets
-                .read()
-                .expect("Read MSAA targets")
-                .as_ref()
-                .unwrap()
-                .bind_group,
+            &self.targets.as_ref().expect("MSAA targets").bind_group,
             &[],
         );
         render_pass.draw(0..6, 0..1);
