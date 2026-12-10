@@ -439,8 +439,8 @@ where
         let x_center = self.position.x + (self.content_bounds.width - text_bounds.width) / 2.0;
         let y_center = self.position.y + (self.content_bounds.height - text_bounds.height) / 2.0;
 
-        let mut tooltip_bounds = {
-            let offset = match self.positioning {
+        let place = |positioning: Position| {
+            let offset = match positioning {
                 Position::Top => Vector::new(
                     x_center,
                     self.position.y - text_bounds.height - self.gap - self.padding,
@@ -467,27 +467,51 @@ where
                 }
             };
 
-            Rectangle {
+            let mut tooltip_bounds = Rectangle {
                 x: offset.x - self.padding,
                 y: offset.y - self.padding,
                 width: text_bounds.width + self.padding * 2.0,
                 height: text_bounds.height + self.padding * 2.0,
+            };
+
+            if self.snap_within_viewport {
+                if tooltip_bounds.x < viewport.x {
+                    tooltip_bounds.x = viewport.x;
+                } else if viewport.x + viewport.width < tooltip_bounds.x + tooltip_bounds.width {
+                    tooltip_bounds.x = viewport.x + viewport.width - tooltip_bounds.width;
+                }
+
+                if tooltip_bounds.y < viewport.y {
+                    tooltip_bounds.y = viewport.y;
+                } else if viewport.y + viewport.height < tooltip_bounds.y + tooltip_bounds.height {
+                    tooltip_bounds.y = viewport.y + viewport.height - tooltip_bounds.height;
+                }
             }
+
+            tooltip_bounds
         };
 
-        if self.snap_within_viewport {
-            if tooltip_bounds.x < viewport.x {
-                tooltip_bounds.x = viewport.x;
-            } else if viewport.x + viewport.width < tooltip_bounds.x + tooltip_bounds.width {
-                tooltip_bounds.x = viewport.x + viewport.width - tooltip_bounds.width;
-            }
-
-            if tooltip_bounds.y < viewport.y {
-                tooltip_bounds.y = viewport.y;
-            } else if viewport.y + viewport.height < tooltip_bounds.y + tooltip_bounds.height {
-                tooltip_bounds.y = viewport.y + viewport.height - tooltip_bounds.height;
-            }
-        }
+        // Snapping into the viewport can push the tooltip over the widget it
+        // describes (a `Right` tooltip near the right edge). Try the opposite
+        // side, then below, then above, before giving up.
+        let content = Rectangle::new(self.position, self.content_bounds.size());
+        let fallbacks: &[Position] = match self.positioning {
+            Position::Right => &[Position::Left, Position::Bottom, Position::Top],
+            Position::Left => &[Position::Right, Position::Bottom, Position::Top],
+            Position::Bottom => &[Position::Top],
+            Position::Top => &[Position::Bottom],
+            Position::FollowCursor => &[],
+        };
+        let first = place(self.positioning);
+        let tooltip_bounds = if self.snap_within_viewport && first.intersects(&content) {
+            fallbacks
+                .iter()
+                .map(|positioning| place(*positioning))
+                .find(|bounds| !bounds.intersects(&content))
+                .unwrap_or(first)
+        } else {
+            first
+        };
 
         layout::Node::with_children(
             tooltip_bounds.size(),
