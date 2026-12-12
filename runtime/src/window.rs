@@ -1,7 +1,8 @@
 //! Build window-based GUI applications.
 use crate::core::time::Instant;
 use crate::core::window::{
-    Direction, Event, Icon, Id, Level, Mode, Screenshot, Settings, UserAttention,
+    Direction, Drag, DragOutcome, Event, Icon, Id, Level, Mode, Screenshot, Settings,
+    UserAttention,
 };
 use crate::core::{Point, Size, Window};
 use crate::futures::Subscription;
@@ -183,6 +184,26 @@ pub enum Action {
 
     /// Recompute the layouts of all the windows.
     RelayoutAll,
+
+    /// Start a platform drag-and-drop session originating from the given window.
+    ///
+    /// ## Platform-specific
+    /// - **Wayland:** Uses `wl_data_device.start_drag` (and `xdg-toplevel-drag-v1`
+    ///   when [`Drag::toplevel`] is set and supported by the compositor).
+    /// - **Other platforms:** Immediately resolves with [`DragOutcome::Unsupported`].
+    StartDrag(Id, Drag, oneshot::Sender<DragOutcome>),
+
+    /// Query whether the active windowing backend supports attaching a toplevel
+    /// window to a drag session (Wayland `xdg-toplevel-drag-v1`).
+    ToplevelDragSupported(oneshot::Sender<bool>),
+
+    /// Set or clear the parent window of a child window.
+    ///
+    /// ## Platform-specific
+    /// - **Wayland:** Calls `xdg_toplevel.set_parent`, keeping the child stacked
+    ///   above its parent. Pass `None` to clear the parent relationship.
+    /// - **Other platforms:** No-op.
+    SetParent(Id, Option<Id>),
 }
 
 /// Subscribes to the frames of the window of the running application.
@@ -476,4 +497,26 @@ pub fn allow_automatic_tabbing<T>(enabled: bool) -> Task<T> {
     task::effect(crate::Action::Window(Action::SetAllowAutomaticTabbing(
         enabled,
     )))
+}
+
+/// Starts a platform drag-and-drop session originating from window `id`.
+///
+/// Resolves with [`DragOutcome::Unsupported`] on platforms that do not
+/// implement application-initiated drag sessions.
+pub fn start_drag(id: Id, drag: Drag) -> Task<DragOutcome> {
+    task::oneshot(move |channel| crate::Action::Window(Action::StartDrag(id, drag, channel)))
+}
+
+/// Queries whether the active backend supports attaching a toplevel window to
+/// a drag session (such as Wayland `xdg-toplevel-drag-v1`).
+pub fn toplevel_drag_supported() -> Task<bool> {
+    task::oneshot(|channel| crate::Action::Window(Action::ToplevelDragSupported(channel)))
+}
+
+/// Sets or clears the parent window of `child`.
+///
+/// On Wayland this calls `xdg_toplevel.set_parent` so tool dialogs and
+/// floating palettes stay stacked above their parent window.
+pub fn set_parent<T>(child: Id, parent: Option<Id>) -> Task<T> {
+    task::effect(crate::Action::Window(Action::SetParent(child, parent)))
 }

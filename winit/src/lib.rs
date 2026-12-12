@@ -589,6 +589,8 @@ async fn run_instance<P>(
     let mut ui_caches = FxHashMap::default();
     let mut user_interfaces = ManuallyDrop::new(FxHashMap::default());
     let mut clipboard = Clipboard::new();
+    let mut pending_drags: FxHashMap<u64, oneshot::Sender<core::window::DragOutcome>> =
+        FxHashMap::default();
 
     #[cfg(all(feature = "linux-theme-detection", target_os = "linux"))]
     let mut system_theme = {
@@ -844,6 +846,7 @@ async fn run_instance<P>(
                             &mut is_window_opening,
                             &mut system_theme,
                             &mut renderer_settings,
+                            &mut pending_drags,
                         );
                         actions += 1;
                     }
@@ -970,6 +973,7 @@ async fn run_instance<P>(
                                         &mut is_window_opening,
                                         &mut system_theme,
                                         &mut renderer_settings,
+                                        &mut pending_drags,
                                     );
                                 }
 
@@ -1167,6 +1171,7 @@ async fn run_instance<P>(
                                 &mut is_window_opening,
                                 &mut system_theme,
                                 &mut renderer_settings,
+                                &mut pending_drags,
                             );
                         } else {
                             window.state.update(&program, &window.raw, &window_event);
@@ -1253,6 +1258,95 @@ async fn run_instance<P>(
                                     )),
                                 ));
                                 window.raw.request_redraw();
+                            }
+                        }
+
+                        #[cfg(all(
+                            feature = "wayland",
+                            any(
+                                target_os = "linux",
+                                target_os = "dragonfly",
+                                target_os = "freebsd",
+                                target_os = "netbsd",
+                                target_os = "openbsd"
+                            )
+                        ))]
+                        for drag_event in winit::platform::wayland::dnd::drain_events() {
+                            use winit::platform::wayland::dnd::{DragEvent, DragOutcome};
+
+                            match drag_event {
+                                DragEvent::Entered {
+                                    window_id,
+                                    mime_types,
+                                    position,
+                                } => {
+                                    if let Some((id, _)) = window_manager.get_mut_alias(window_id) {
+                                        events.push((
+                                            id,
+                                            core::Event::Window(core::window::Event::DragEntered {
+                                                mime_types,
+                                                position: Point::new(
+                                                    position.x as f32,
+                                                    position.y as f32,
+                                                ),
+                                            }),
+                                        ));
+                                    }
+                                }
+                                DragEvent::Moved {
+                                    window_id,
+                                    position,
+                                } => {
+                                    if let Some((id, _)) = window_manager.get_mut_alias(window_id) {
+                                        events.push((
+                                            id,
+                                            core::Event::Window(core::window::Event::DragMoved(
+                                                Point::new(position.x as f32, position.y as f32),
+                                            )),
+                                        ));
+                                    }
+                                }
+                                DragEvent::Left { window_id } => {
+                                    if let Some((id, _)) = window_manager.get_mut_alias(window_id) {
+                                        events.push((
+                                            id,
+                                            core::Event::Window(core::window::Event::DragLeft),
+                                        ));
+                                    }
+                                }
+                                DragEvent::Dropped {
+                                    window_id,
+                                    mime,
+                                    data,
+                                    position,
+                                } => {
+                                    if let Some((id, _)) = window_manager.get_mut_alias(window_id) {
+                                        events.push((
+                                            id,
+                                            core::Event::Window(core::window::Event::DragDropped {
+                                                mime,
+                                                data,
+                                                position: Point::new(
+                                                    position.x as f32,
+                                                    position.y as f32,
+                                                ),
+                                            }),
+                                        ));
+                                    }
+                                }
+                                DragEvent::Finished { drag_id, outcome } => {
+                                    if let Some(channel) = pending_drags.remove(&drag_id) {
+                                        let outcome = match outcome {
+                                            DragOutcome::Dropped => {
+                                                core::window::DragOutcome::Dropped
+                                            }
+                                            DragOutcome::Cancelled => {
+                                                core::window::DragOutcome::Cancelled
+                                            }
+                                        };
+                                        let _ = channel.send(outcome);
+                                    }
+                                }
                             }
                         }
 
@@ -1374,6 +1468,7 @@ async fn run_instance<P>(
                                     &mut is_window_opening,
                                     &mut system_theme,
                                     &mut renderer_settings,
+                                    &mut pending_drags,
                                 );
                             }
 
@@ -1520,6 +1615,7 @@ fn run_action<'a, P, C>(
     is_window_opening: &mut bool,
     system_theme: &mut theme::Mode,
     renderer_settings: &mut renderer::Settings,
+    pending_drags: &mut FxHashMap<u64, oneshot::Sender<core::window::DragOutcome>>,
 ) where
     P: Program,
     C: Compositor<Renderer = P::Renderer> + 'static,
@@ -1832,6 +1928,126 @@ fn run_action<'a, P, C>(
                     }
 
                     window.raw.request_redraw();
+                }
+            }
+            window::Action::StartDrag(id, drag, channel) => {
+                #[cfg(all(
+                    feature = "wayland",
+                    any(
+                        target_os = "linux",
+                        target_os = "dragonfly",
+                        target_os = "freebsd",
+                        target_os = "netbsd",
+                        target_os = "openbsd"
+                    )
+                ))]
+                {
+                    let origin = window_manager.get(id).map(|w| w.raw.id());
+                    let toplevel = drag.toplevel.and_then(|(target_id, offset)| {
+                        window_manager.get(target_id).map(|w| {
+                            (
+                                w.raw.id(),
+                                offset.x.round() as i32,
+                                offset.y.round() as i32,
+                            )
+                        })
+                    });
+                    let icon = drag.icon.map(|icon| {
+                        let (rgba, size) = icon.into_raw();
+                        winit::platform::wayland::dnd::DragIcon {
+                            width: size.width,
+                            height: size.height,
+                            rgba,
+                        }
+                    });
+
+                    if let Some(origin) = origin
+                        && let Some(drag_id) = winit::platform::wayland::dnd::start_drag(
+                            origin, drag.mime, drag.data, icon, toplevel,
+                        )
+                    {
+                        let _ = pending_drags.insert(drag_id, channel);
+                    } else {
+                        let _ = channel.send(core::window::DragOutcome::Unsupported);
+                    }
+                }
+
+                #[cfg(not(all(
+                    feature = "wayland",
+                    any(
+                        target_os = "linux",
+                        target_os = "dragonfly",
+                        target_os = "freebsd",
+                        target_os = "netbsd",
+                        target_os = "openbsd"
+                    )
+                )))]
+                {
+                    let _ = (id, drag, pending_drags);
+                    let _ = channel.send(core::window::DragOutcome::Unsupported);
+                }
+            }
+            window::Action::ToplevelDragSupported(channel) => {
+                #[cfg(all(
+                    feature = "wayland",
+                    any(
+                        target_os = "linux",
+                        target_os = "dragonfly",
+                        target_os = "freebsd",
+                        target_os = "netbsd",
+                        target_os = "openbsd"
+                    )
+                ))]
+                let supported = winit::platform::wayland::dnd::toplevel_drag_supported();
+
+                #[cfg(not(all(
+                    feature = "wayland",
+                    any(
+                        target_os = "linux",
+                        target_os = "dragonfly",
+                        target_os = "freebsd",
+                        target_os = "netbsd",
+                        target_os = "openbsd"
+                    )
+                )))]
+                let supported = false;
+
+                let _ = channel.send(supported);
+            }
+            window::Action::SetParent(child, parent) => {
+                #[cfg(all(
+                    feature = "wayland",
+                    any(
+                        target_os = "linux",
+                        target_os = "dragonfly",
+                        target_os = "freebsd",
+                        target_os = "netbsd",
+                        target_os = "openbsd"
+                    )
+                ))]
+                {
+                    use winit::platform::wayland::WindowExtWayland;
+
+                    if let Some(child_window) = window_manager.get(child) {
+                        let parent_window = parent.and_then(|parent_id| window_manager.get(parent_id));
+                        child_window
+                            .raw
+                            .set_parent(parent_window.map(|parent| parent.raw.as_ref()));
+                    }
+                }
+
+                #[cfg(not(all(
+                    feature = "wayland",
+                    any(
+                        target_os = "linux",
+                        target_os = "dragonfly",
+                        target_os = "freebsd",
+                        target_os = "netbsd",
+                        target_os = "openbsd"
+                    )
+                )))]
+                {
+                    let _ = (child, parent);
                 }
             }
         },
