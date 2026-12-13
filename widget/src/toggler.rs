@@ -44,6 +44,7 @@ use crate::core::{
     Background, Border, Color, Element, Event, Layout, Length, Pixels, Rectangle, Shell, Size,
     Theme, Widget,
 };
+use crate::keyboard_focus::{self as focus, Focus};
 
 /// A toggler widget.
 ///
@@ -239,11 +240,11 @@ where
     Renderer: text::Renderer,
 {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<widget::text::State<Renderer::Paragraph>>()
+        tree::Tag::of::<State<Renderer::Paragraph>>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(widget::text::State::<Renderer::Paragraph>::default())
+        tree::State::new(State::<Renderer::Paragraph>::default())
     }
 
     fn size(&self) -> Size<Length> {
@@ -281,9 +282,10 @@ where
             },
             |limits| {
                 if let Some(label) = self.label.as_deref() {
-                    let state = tree
+                    let state = &mut tree
                         .state
-                        .downcast_mut::<widget::text::State<Renderer::Paragraph>>();
+                        .downcast_mut::<State<Renderer::Paragraph>>()
+                        .label;
 
                     widget::text::layout(
                         state,
@@ -310,9 +312,22 @@ where
         )
     }
 
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        tree.state
+            .downcast_mut::<State<Renderer::Paragraph>>()
+            .focus
+            .operate(self.on_toggle.is_some(), layout.bounds(), operation);
+    }
+
     fn update(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
@@ -320,6 +335,24 @@ where
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
+        // Before the check for `on_toggle`: a press ends the focus of a
+        // disabled toggler too.
+        match tree
+            .state
+            .downcast_mut::<State<Renderer::Paragraph>>()
+            .focus
+            .update(event, false)
+        {
+            focus::Outcome::Unfocused => shell.request_redraw(),
+            focus::Outcome::Activated if !shell.is_event_captured() => {
+                if let Some(on_toggle) = &self.on_toggle {
+                    shell.publish(on_toggle(!self.is_toggled));
+                    shell.capture_event();
+                }
+            }
+            _ => {}
+        }
+
         let Some(on_toggle) = &self.on_toggle else {
             return;
         };
@@ -402,7 +435,10 @@ where
 
         if self.label.is_some() {
             let label_layout = children.next().unwrap();
-            let state: &widget::text::State<Renderer::Paragraph> = tree.state.downcast_ref();
+            let state = &tree
+                .state
+                .downcast_ref::<State<Renderer::Paragraph>>()
+                .label;
 
             crate::text::draw(
                 renderer,
@@ -471,6 +507,26 @@ where
             },
             style.foreground,
         );
+
+        tree.state
+            .downcast_ref::<State<Renderer::Paragraph>>()
+            .focus
+            .draw(renderer, bounds, border_radius, style.focus_ring);
+    }
+}
+
+/// The state of a [`Toggler`]: its label and its keyboard focus.
+struct State<P: text::Paragraph> {
+    label: widget::text::State<P>,
+    focus: Focus,
+}
+
+impl<P: text::Paragraph> Default for State<P> {
+    fn default() -> Self {
+        Self {
+            label: widget::text::State::default(),
+            focus: Focus::default(),
+        }
     }
 }
 
@@ -531,6 +587,9 @@ pub struct Style {
     pub border_radius: Option<border::Radius>,
     /// The ratio of separation between the background and the toggle in relative height.
     pub padding_ratio: f32,
+    /// The [`Color`] of the ring drawn inside the track while the toggler
+    /// has the keyboard focus; `None` draws no ring.
+    pub focus_ring: Option<Color>,
 }
 
 /// The theme catalog of a [`Toggler`].
@@ -614,5 +673,6 @@ pub fn default(theme: &Theme, status: Status) -> Style {
         text_color: None,
         border_radius: None,
         padding_ratio: 0.1,
+        focus_ring: None,
     }
 }
