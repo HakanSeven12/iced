@@ -749,3 +749,68 @@ fn styled(
         focus_ring: None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::keyboard::Modifiers;
+    use crate::core::keyboard::key::Named;
+    use crate::keyboard_focus::testing::*;
+
+    fn checkbox(enabled: bool) -> Checkbox<'static, bool, crate::Theme, Recorder> {
+        Checkbox::new(false)
+            .label("Label")
+            .on_toggle_maybe(enabled.then_some(|checked| checked))
+            .style(|_, _| Style {
+                background: Background::Color(Color::WHITE),
+                icon_color: Color::BLACK,
+                border: Border::default(),
+                text_color: None,
+                focus_ring: Some(RING),
+            })
+    }
+
+    #[test]
+    fn a_checkbox_with_on_toggle_is_focusable_and_a_disabled_one_is_not() {
+        assert_eq!(Harness::new(checkbox(true)).focusables(), 1);
+        assert_eq!(Harness::new(checkbox(false)).focusables(), 0);
+    }
+
+    #[test]
+    fn space_toggles_the_focused_checkbox_and_enter_does_not() {
+        let mut ui = Harness::new(checkbox(true));
+        assert!(
+            ui.send(key(Named::Space, Modifiers::empty()), AWAY)
+                .is_empty()
+        );
+
+        ui.focus_next();
+        assert!(ui.is_focused());
+        assert_eq!(ui.send(key(Named::Space, Modifiers::empty()), AWAY), [true]);
+        assert!(
+            ui.send_taken(key(Named::Space, Modifiers::empty()))
+                .is_empty(),
+            "a key that another widget took"
+        );
+        assert!(
+            ui.send(key(Named::Enter, Modifiers::empty()), AWAY)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_focused_checkbox_rings_its_box_until_a_press() {
+        let mut ui = Harness::new(checkbox(true));
+        assert!(ui.rings().is_empty());
+
+        ui.focus_next();
+        let rings = ui.rings();
+        assert_eq!(rings.len(), 1);
+        let ring = rings[0];
+        assert_eq!(ring.width, ring.height, "the box, not the label");
+        assert!(ring.width < ui.bounds().width);
+
+        assert!(ui.redraws_after(press()));
+        assert!(ui.rings().is_empty());
+    }
+}
