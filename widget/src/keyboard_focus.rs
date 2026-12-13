@@ -329,26 +329,37 @@ pub(crate) mod testing {
             self.ring_quads().first().map(|quad| quad.border.radius)
         }
 
+        /// The colors of the rings drawn while the parent gives
+        /// `text_color`: the quads with the ring's width.
+        pub(crate) fn ring_colors(&self, text_color: Color) -> Vec<Color> {
+            self.quads(text_color)
+                .into_iter()
+                .filter(|quad| quad.border.width == RING_WIDTH)
+                .map(|quad| quad.border.color)
+                .collect()
+        }
+
         fn ring_quads(&self) -> Vec<renderer::Quad> {
+            self.quads(Color::BLACK)
+                .into_iter()
+                .filter(|quad| quad.border.color == RING && quad.border.width == RING_WIDTH)
+                .collect()
+        }
+
+        fn quads(&self, text_color: Color) -> Vec<renderer::Quad> {
             let mut renderer = Recorder::default();
 
             self.element.as_widget().draw(
                 &self.tree,
                 &mut renderer,
                 &Theme::Light,
-                &renderer::Style {
-                    text_color: Color::BLACK,
-                },
+                &renderer::Style { text_color },
                 Layout::new(&self.node),
                 mouse::Cursor::Unavailable,
                 &Rectangle::with_size(Size::new(200.0, 40.0)),
             );
 
-            renderer
-                .quads
-                .into_iter()
-                .filter(|quad| quad.border.color == RING && quad.border.width == RING_WIDTH)
-                .collect()
+            renderer.quads
         }
 
         /// The bounds of the widget.
