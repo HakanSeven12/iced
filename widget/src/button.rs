@@ -30,6 +30,7 @@ use crate::core::{
     Background, Color, Element, Event, Layout, Length, Padding, Rectangle, Shadow, Shell, Size,
     Theme, Vector, Widget,
 };
+use crate::keyboard_focus::{self as focus, Focus};
 
 /// A generic widget that produces a message when pressed.
 ///
@@ -195,6 +196,7 @@ where
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct State {
     is_pressed: bool,
+    focus: Focus,
 }
 
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -247,6 +249,12 @@ where
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
+        tree.state.downcast_mut::<State>().focus.operate(
+            self.on_press.is_some(),
+            layout.bounds(),
+            operation,
+        );
+
         operation.container(None, layout.bounds());
         operation.traverse(&mut |operation| {
             self.content.as_widget_mut().operate(
@@ -277,6 +285,18 @@ where
             shell,
             viewport,
         );
+
+        // Before the capture check: a press anywhere ends the focus.
+        match tree.state.downcast_mut::<State>().focus.update(event, true) {
+            focus::Outcome::Unfocused => shell.request_redraw(),
+            focus::Outcome::Activated if !shell.is_event_captured() => {
+                if let Some(on_press) = &self.on_press {
+                    shell.publish(on_press.get());
+                    shell.capture_event();
+                }
+            }
+            _ => {}
+        }
 
         if shell.is_event_captured() {
             return;
@@ -389,6 +409,13 @@ where
             cursor,
             &viewport,
         );
+
+        tree.state.downcast_ref::<State>().focus.draw(
+            renderer,
+            bounds,
+            style.border.radius,
+            style.focus_ring,
+        );
     }
 
     fn mouse_interaction(
@@ -475,6 +502,9 @@ pub struct Style {
     pub shadow: Shadow,
     /// Whether the button should be snapped to the pixel grid.
     pub snap: bool,
+    /// The [`Color`] of the ring drawn inside the button while it has the
+    /// keyboard focus; `None` draws no ring.
+    pub focus_ring: Option<Color>,
 }
 
 impl Style {
@@ -495,6 +525,7 @@ impl Default for Style {
             border: Border::default(),
             shadow: Shadow::default(),
             snap: renderer::CRISP,
+            focus_ring: None,
         }
     }
 }
