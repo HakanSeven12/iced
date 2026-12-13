@@ -511,7 +511,13 @@ where
         tree.state
             .downcast_ref::<State<Renderer::Paragraph>>()
             .focus
-            .draw(renderer, bounds, border_radius, style.focus_ring);
+            .draw(
+                renderer,
+                bounds,
+                border_radius,
+                style.focus_ring,
+                style.text_color.unwrap_or(defaults.text_color),
+            );
     }
 }
 
@@ -588,7 +594,7 @@ pub struct Style {
     /// The ratio of separation between the background and the toggle in relative height.
     pub padding_ratio: f32,
     /// The [`Color`] of the ring drawn inside the track while the toggler
-    /// has the keyboard focus; `None` draws no ring.
+    /// has the keyboard focus; `None` draws it in the color of the label.
     pub focus_ring: Option<Color>,
 }
 

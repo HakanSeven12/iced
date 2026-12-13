@@ -461,7 +461,13 @@ where
             tree.state
                 .downcast_ref::<State<Renderer::Paragraph>>()
                 .focus
-                .draw(renderer, bounds, (size / 2.0).into(), style.focus_ring);
+                .draw(
+                    renderer,
+                    bounds,
+                    (size / 2.0).into(),
+                    style.focus_ring,
+                    style.text_color.unwrap_or(defaults.text_color),
+                );
         }
 
         {
@@ -541,7 +547,8 @@ pub struct Style {
     /// The text [`Color`] of the radio button.
     pub text_color: Option<Color>,
     /// The [`Color`] of the ring drawn inside the circle while the radio
-    /// button has the keyboard focus; `None` draws no ring.
+    /// button has the keyboard focus; `None` draws it in the color of the
+    /// label.
     pub focus_ring: Option<Color>,
 }
 

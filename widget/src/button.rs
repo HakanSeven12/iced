@@ -415,6 +415,7 @@ where
             bounds,
             style.border.radius,
             style.focus_ring,
+            style.text_color,
         );
     }
 
@@ -503,7 +504,7 @@ pub struct Style {
     /// Whether the button should be snapped to the pixel grid.
     pub snap: bool,
     /// The [`Color`] of the ring drawn inside the button while it has the
-    /// keyboard focus; `None` draws no ring.
+    /// keyboard focus; `None` draws it in the button's text color.
     pub focus_ring: Option<Color>,
 }
 
