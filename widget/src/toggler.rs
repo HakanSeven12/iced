@@ -676,3 +676,72 @@ pub fn default(theme: &Theme, status: Status) -> Style {
         focus_ring: None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::keyboard::Modifiers;
+    use crate::core::keyboard::key::Named;
+    use crate::keyboard_focus::testing::*;
+
+    fn toggler(enabled: bool) -> Toggler<'static, bool, crate::Theme, Recorder> {
+        Toggler::new(false)
+            .label("Label")
+            .on_toggle_maybe(enabled.then_some(|toggled| toggled))
+            .style(|_, _| Style {
+                background: Color::WHITE.into(),
+                background_border_width: 0.0,
+                background_border_color: Color::TRANSPARENT,
+                foreground: Color::BLACK.into(),
+                foreground_border_width: 0.0,
+                foreground_border_color: Color::TRANSPARENT,
+                text_color: None,
+                border_radius: None,
+                padding_ratio: 0.1,
+                focus_ring: Some(RING),
+            })
+    }
+
+    #[test]
+    fn a_toggler_with_on_toggle_is_focusable_and_a_disabled_one_is_not() {
+        assert_eq!(Harness::new(toggler(true)).focusables(), 1);
+        assert_eq!(Harness::new(toggler(false)).focusables(), 0);
+    }
+
+    #[test]
+    fn space_toggles_the_focused_toggler_and_enter_does_not() {
+        let mut ui = Harness::new(toggler(true));
+        assert!(
+            ui.send(key(Named::Space, Modifiers::empty()), AWAY)
+                .is_empty()
+        );
+
+        ui.focus_next();
+        assert!(ui.is_focused());
+        assert_eq!(ui.send(key(Named::Space, Modifiers::empty()), AWAY), [true]);
+        assert!(
+            ui.send_taken(key(Named::Space, Modifiers::empty()))
+                .is_empty(),
+            "a key that another widget took"
+        );
+        assert!(
+            ui.send(key(Named::Enter, Modifiers::empty()), AWAY)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_focused_toggler_rings_its_track_until_a_press() {
+        let mut ui = Harness::new(toggler(true));
+        assert!(ui.rings().is_empty());
+
+        ui.focus_next();
+        let rings = ui.rings();
+        assert_eq!(rings.len(), 1);
+        let ring = rings[0];
+        assert_eq!(ring.width, 2.0 * ring.height, "the track, not the label");
+
+        assert!(ui.redraws_after(press()));
+        assert!(ui.rings().is_empty());
+    }
+}
