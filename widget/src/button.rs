@@ -755,3 +755,62 @@ fn disabled(style: Style) -> Style {
         ..style
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Space;
+    use crate::core::keyboard::Modifiers;
+    use crate::core::keyboard::key::Named;
+    use crate::keyboard_focus::testing::*;
+
+    fn button(on_press: bool) -> Button<'static, u8, crate::Theme, Recorder> {
+        Button::new(Space::new().width(40).height(20))
+            .on_press_maybe(on_press.then_some(1))
+            .style(|_, _| Style {
+                border: border::rounded(4),
+                focus_ring: Some(RING),
+                ..Style::default()
+            })
+    }
+
+    #[test]
+    fn a_button_with_on_press_is_focusable_and_a_disabled_one_is_not() {
+        assert_eq!(Harness::new(button(true)).focusables(), 1);
+        assert_eq!(Harness::new(button(false)).focusables(), 0);
+    }
+
+    #[test]
+    fn space_and_enter_press_the_focused_button() {
+        let mut ui = Harness::new(button(true));
+        assert!(
+            ui.send(key(Named::Space, Modifiers::empty()), AWAY)
+                .is_empty(),
+            "no focus, no press"
+        );
+
+        ui.focus_next();
+        assert!(ui.is_focused());
+        assert_eq!(ui.send(key(Named::Space, Modifiers::empty()), AWAY), [1]);
+        assert_eq!(ui.send(key(Named::Enter, Modifiers::empty()), AWAY), [1]);
+        assert!(
+            ui.send_taken(key(Named::Space, Modifiers::empty()))
+                .is_empty(),
+            "a key that another widget took"
+        );
+    }
+
+    #[test]
+    fn the_focused_button_draws_the_ring_until_a_press() {
+        let mut ui = Harness::new(button(true));
+        assert!(ui.rings().is_empty());
+
+        ui.focus_next();
+        assert_eq!(ui.rings(), [ui.bounds()]);
+        assert_eq!(ui.ring_radius(), Some(border::Radius::new(4)));
+
+        assert!(ui.redraws_after(press()));
+        assert!(!ui.is_focused());
+        assert!(ui.rings().is_empty());
+    }
+}
