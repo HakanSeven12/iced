@@ -1719,3 +1719,69 @@ fn alignment_offset(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Theme;
+    use crate::core::Size;
+    use crate::core::widget::operation::focusable;
+
+    type Input<'a> = TextInput<'a, (), Theme, ()>;
+
+    /// Runs `operation` over `input`, focused or not, and gives its outcome
+    /// and whether the input has the focus after it.
+    fn operate<T>(
+        input: &mut Input<'_>,
+        focused: bool,
+        mut operation: impl Operation<T> + 'static,
+    ) -> (operation::Outcome<T>, bool) {
+        let mut tree = Tree::new(&*input as &dyn Widget<(), Theme, ()>);
+        if focused {
+            tree.state.downcast_mut::<State<()>>().focus();
+        }
+        let node = layout::Node::new(Size::new(100.0, 20.0));
+
+        Widget::<(), Theme, ()>::operate(
+            input,
+            &mut tree,
+            Layout::new(&node),
+            &(),
+            &mut operation::black_box(&mut operation),
+        );
+
+        let is_focused = tree.state.downcast_ref::<State<()>>().is_focused();
+        (operation.finish(), is_focused)
+    }
+
+    fn focusables(input: &mut Input<'_>, focused: bool) -> usize {
+        match operate(input, focused, focusable::count()).0 {
+            operation::Outcome::Some(count) => count.total,
+            _ => panic!("count gives an outcome"),
+        }
+    }
+
+    #[test]
+    fn an_input_with_on_input_is_focusable() {
+        let mut input = Input::new("", "a").on_input(|_| ());
+
+        assert_eq!(focusables(&mut input, false), 1);
+    }
+
+    #[test]
+    fn a_disabled_input_is_not_a_focus_stop() {
+        let mut input = Input::new("", "a");
+
+        assert_eq!(focusables(&mut input, false), 0);
+    }
+
+    #[test]
+    fn a_focused_disabled_input_stays_focusable_and_unfocus_clears_it() {
+        let mut input = Input::new("", "a");
+
+        assert_eq!(focusables(&mut input, true), 1);
+
+        let (_, is_focused) = operate(&mut input, true, focusable::unfocus::<()>());
+        assert!(!is_focused);
+    }
+}
