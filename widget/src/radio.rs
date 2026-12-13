@@ -594,3 +594,69 @@ pub fn default(theme: &Theme, status: Status) -> Style {
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::keyboard::Modifiers;
+    use crate::core::keyboard::key::Named;
+    use crate::keyboard_focus::testing::*;
+
+    fn radio() -> Radio<'static, u8, crate::Theme, Recorder> {
+        Radio::new("Label", 1, Some(2), |value| value).style(|_, _| Style {
+            background: Color::WHITE.into(),
+            dot_color: Color::BLACK,
+            border_width: 1.0,
+            border_color: Color::BLACK,
+            text_color: None,
+            focus_ring: Some(RING),
+        })
+    }
+
+    #[test]
+    fn a_radio_button_is_focusable() {
+        assert_eq!(Harness::new(radio()).focusables(), 1);
+    }
+
+    #[test]
+    fn space_selects_the_focused_radio_button_and_enter_does_not() {
+        let mut ui = Harness::new(radio());
+        assert!(
+            ui.send(key(Named::Space, Modifiers::empty()), AWAY)
+                .is_empty()
+        );
+
+        ui.focus_next();
+        assert!(ui.is_focused());
+        assert_eq!(ui.send(key(Named::Space, Modifiers::empty()), AWAY), [1]);
+        assert!(
+            ui.send_taken(key(Named::Space, Modifiers::empty()))
+                .is_empty(),
+            "a key that another widget took"
+        );
+        assert!(
+            ui.send(key(Named::Enter, Modifiers::empty()), AWAY)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_focused_radio_button_rings_its_circle_until_a_press() {
+        let mut ui = Harness::new(radio());
+        assert!(ui.rings().is_empty());
+
+        ui.focus_next();
+        let rings = ui.rings();
+        assert_eq!(rings.len(), 1);
+        let ring = rings[0];
+        assert_eq!(ring.width, ring.height, "the circle, not the label");
+        assert!(ring.width < ui.bounds().width);
+        assert_eq!(
+            ui.ring_radius(),
+            Some(border::Radius::new(ring.width / 2.0))
+        );
+
+        assert!(ui.redraws_after(press()));
+        assert!(ui.rings().is_empty());
+    }
+}
