@@ -638,7 +638,14 @@ where
         let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
 
         operation.text_input(self.id.as_ref(), layout.bounds(), state);
-        operation.focusable(self.id.as_ref(), layout.bounds(), state);
+
+        // A disabled input (no `on_input`) is not a stop for `focus_next` and
+        // `focus_previous`. A click still focuses it, so that its text can be
+        // selected and copied; while it has the focus it stays focusable, so
+        // that `unfocus` and the next focus step clear it.
+        if self.on_input.is_some() || state.is_focused() {
+            operation.focusable(self.id.as_ref(), layout.bounds(), state);
+        }
     }
 
     fn update(
