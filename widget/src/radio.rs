@@ -70,6 +70,7 @@ use crate::core::{
     Background, Color, Element, Event, Layout, Length, Pixels, Rectangle, Shell, Size, Theme,
     Widget,
 };
+use crate::keyboard_focus::{self as focus, Focus};
 
 /// A circular button representing a choice.
 ///
@@ -266,11 +267,11 @@ where
     Renderer: text::Renderer,
 {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<widget::text::State<Renderer::Paragraph>>()
+        tree::Tag::of::<State<Renderer::Paragraph>>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(widget::text::State::<Renderer::Paragraph>::default())
+        tree::State::new(State::<Renderer::Paragraph>::default())
     }
 
     fn size(&self) -> Size<Length> {
@@ -291,9 +292,10 @@ where
             self.spacing,
             |_| layout::Node::new(Size::new(self.size, self.size)),
             |limits| {
-                let state = tree
+                let state = &mut tree
                     .state
-                    .downcast_mut::<widget::text::State<Renderer::Paragraph>>();
+                    .downcast_mut::<State<Renderer::Paragraph>>()
+                    .label;
 
                 widget::text::layout(
                     state,
@@ -317,9 +319,22 @@ where
         )
     }
 
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        tree.state
+            .downcast_mut::<State<Renderer::Paragraph>>()
+            .focus
+            .operate(true, layout.bounds(), operation);
+    }
+
     fn update(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
@@ -327,6 +342,20 @@ where
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
+        match tree
+            .state
+            .downcast_mut::<State<Renderer::Paragraph>>()
+            .focus
+            .update(event, false)
+        {
+            focus::Outcome::Unfocused => shell.request_redraw(),
+            focus::Outcome::Activated if !shell.is_event_captured() => {
+                shell.publish(self.on_click.clone());
+                shell.capture_event();
+            }
+            _ => {}
+        }
+
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
             | Event::Touch(touch::Event::FingerPressed { .. })
@@ -428,11 +457,19 @@ where
                     style.dot_color,
                 );
             }
+
+            tree.state
+                .downcast_ref::<State<Renderer::Paragraph>>()
+                .focus
+                .draw(renderer, bounds, (size / 2.0).into(), style.focus_ring);
         }
 
         {
             let label_layout = children.next().unwrap();
-            let state: &widget::text::State<Renderer::Paragraph> = tree.state.downcast_ref();
+            let state = &tree
+                .state
+                .downcast_ref::<State<Renderer::Paragraph>>()
+                .label;
 
             crate::text::draw(
                 renderer,
@@ -444,6 +481,21 @@ where
                 },
                 viewport,
             );
+        }
+    }
+}
+
+/// The state of a [`Radio`]: its label and its keyboard focus.
+struct State<P: text::Paragraph> {
+    label: widget::text::State<P>,
+    focus: Focus,
+}
+
+impl<P: text::Paragraph> Default for State<P> {
+    fn default() -> Self {
+        Self {
+            label: widget::text::State::default(),
+            focus: Focus::default(),
         }
     }
 }
@@ -488,6 +540,9 @@ pub struct Style {
     pub border_color: Color,
     /// The text [`Color`] of the radio button.
     pub text_color: Option<Color>,
+    /// The [`Color`] of the ring drawn inside the circle while the radio
+    /// button has the keyboard focus; `None` draws no ring.
+    pub focus_ring: Option<Color>,
 }
 
 /// The theme catalog of a [`Radio`].
@@ -527,6 +582,7 @@ pub fn default(theme: &Theme, status: Status) -> Style {
         border_width: 1.0,
         border_color: palette.primary.strong.color,
         text_color: None,
+        focus_ring: None,
     };
 
     match status {
@@ -536,5 +592,71 @@ pub fn default(theme: &Theme, status: Status) -> Style {
             background: palette.primary.weak.color.into(),
             ..active
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::keyboard::Modifiers;
+    use crate::core::keyboard::key::Named;
+    use crate::keyboard_focus::testing::*;
+
+    fn radio() -> Radio<'static, u8, crate::Theme, Recorder> {
+        Radio::new("Label", 1, Some(2), |value| value).style(|_, _| Style {
+            background: Color::WHITE.into(),
+            dot_color: Color::BLACK,
+            border_width: 1.0,
+            border_color: Color::BLACK,
+            text_color: None,
+            focus_ring: Some(RING),
+        })
+    }
+
+    #[test]
+    fn a_radio_button_is_focusable() {
+        assert_eq!(Harness::new(radio()).focusables(), 1);
+    }
+
+    #[test]
+    fn space_selects_the_focused_radio_button_and_enter_does_not() {
+        let mut ui = Harness::new(radio());
+        assert!(
+            ui.send(key(Named::Space, Modifiers::empty()), AWAY)
+                .is_empty()
+        );
+
+        ui.focus_next();
+        assert!(ui.is_focused());
+        assert_eq!(ui.send(key(Named::Space, Modifiers::empty()), AWAY), [1]);
+        assert!(
+            ui.send_taken(key(Named::Space, Modifiers::empty()))
+                .is_empty(),
+            "a key that another widget took"
+        );
+        assert!(
+            ui.send(key(Named::Enter, Modifiers::empty()), AWAY)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_focused_radio_button_rings_its_circle_until_a_press() {
+        let mut ui = Harness::new(radio());
+        assert!(ui.rings().is_empty());
+
+        ui.focus_next();
+        let rings = ui.rings();
+        assert_eq!(rings.len(), 1);
+        let ring = rings[0];
+        assert_eq!(ring.width, ring.height, "the circle, not the label");
+        assert!(ring.width < ui.bounds().width);
+        assert_eq!(
+            ui.ring_radius(),
+            Some(border::Radius::new(ring.width / 2.0))
+        );
+
+        assert!(ui.redraws_after(press()));
+        assert!(ui.rings().is_empty());
     }
 }

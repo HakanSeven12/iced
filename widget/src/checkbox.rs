@@ -45,6 +45,7 @@ use crate::core::{
     Background, Border, Color, Element, Event, Layout, Length, Pixels, Rectangle, Shell, Size,
     Theme, Widget,
 };
+use crate::keyboard_focus::{self as focus, Focus};
 
 /// A box that can be checked.
 ///
@@ -250,11 +251,11 @@ where
     Theme: Catalog,
 {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<widget::text::State<Renderer::Paragraph>>()
+        tree::Tag::of::<State<Renderer::Paragraph>>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(widget::text::State::<Renderer::Paragraph>::default())
+        tree::State::new(State::<Renderer::Paragraph>::default())
     }
 
     fn size(&self) -> Size<Length> {
@@ -280,9 +281,10 @@ where
             |_| layout::Node::new(Size::new(self.size, self.size)),
             |limits| {
                 if let Some(label) = self.label.as_deref() {
-                    let state = tree
+                    let state = &mut tree
                         .state
-                        .downcast_mut::<widget::text::State<Renderer::Paragraph>>();
+                        .downcast_mut::<State<Renderer::Paragraph>>()
+                        .label;
 
                     widget::text::layout(
                         state,
@@ -311,7 +313,7 @@ where
 
     fn update(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
@@ -319,6 +321,22 @@ where
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
+        match tree
+            .state
+            .downcast_mut::<State<Renderer::Paragraph>>()
+            .focus
+            .update(event, false)
+        {
+            focus::Outcome::Unfocused => shell.request_redraw(),
+            focus::Outcome::Activated if !shell.is_event_captured() => {
+                if let Some(on_toggle) = &self.on_toggle {
+                    shell.publish((on_toggle)(!self.is_checked));
+                    shell.capture_event();
+                }
+            }
+            _ => {}
+        }
+
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
             | Event::Touch(touch::Event::FingerPressed { .. }) => {
@@ -432,6 +450,11 @@ where
                     *viewport,
                 );
             }
+
+            tree.state
+                .downcast_ref::<State<Renderer::Paragraph>>()
+                .focus
+                .draw(renderer, bounds, style.border.radius, style.focus_ring);
         }
 
         if self.label.is_none() {
@@ -440,7 +463,10 @@ where
 
         {
             let label_layout = children.next().unwrap();
-            let state: &widget::text::State<Renderer::Paragraph> = tree.state.downcast_ref();
+            let state = &tree
+                .state
+                .downcast_ref::<State<Renderer::Paragraph>>()
+                .label;
 
             crate::text::draw(
                 renderer,
@@ -457,13 +483,33 @@ where
 
     fn operate(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         layout: Layout<'_>,
         _renderer: &Renderer,
         operation: &mut dyn widget::Operation,
     ) {
+        tree.state
+            .downcast_mut::<State<Renderer::Paragraph>>()
+            .focus
+            .operate(self.on_toggle.is_some(), layout.bounds(), operation);
+
         if let Some(label) = self.label.as_deref() {
             operation.text(None, layout.bounds(), label);
+        }
+    }
+}
+
+/// The state of a [`Checkbox`]: its label and its keyboard focus.
+struct State<P: text::Paragraph> {
+    label: widget::text::State<P>,
+    focus: Focus,
+}
+
+impl<P: text::Paragraph> Default for State<P> {
+    fn default() -> Self {
+        Self {
+            label: widget::text::State::default(),
+            focus: Focus::default(),
         }
     }
 }
@@ -528,6 +574,9 @@ pub struct Style {
     pub border: Border,
     /// The text [`Color`] of the checkbox.
     pub text_color: Option<Color>,
+    /// The [`Color`] of the ring drawn inside the box while the checkbox has
+    /// the keyboard focus; `None` draws no ring.
+    pub focus_ring: Option<Color>,
 }
 
 /// The theme catalog of a [`Checkbox`].
@@ -697,5 +746,71 @@ fn styled(
             color: border,
         },
         text_color: None,
+        focus_ring: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::keyboard::Modifiers;
+    use crate::core::keyboard::key::Named;
+    use crate::keyboard_focus::testing::*;
+
+    fn checkbox(enabled: bool) -> Checkbox<'static, bool, crate::Theme, Recorder> {
+        Checkbox::new(false)
+            .label("Label")
+            .on_toggle_maybe(enabled.then_some(|checked| checked))
+            .style(|_, _| Style {
+                background: Background::Color(Color::WHITE),
+                icon_color: Color::BLACK,
+                border: Border::default(),
+                text_color: None,
+                focus_ring: Some(RING),
+            })
+    }
+
+    #[test]
+    fn a_checkbox_with_on_toggle_is_focusable_and_a_disabled_one_is_not() {
+        assert_eq!(Harness::new(checkbox(true)).focusables(), 1);
+        assert_eq!(Harness::new(checkbox(false)).focusables(), 0);
+    }
+
+    #[test]
+    fn space_toggles_the_focused_checkbox_and_enter_does_not() {
+        let mut ui = Harness::new(checkbox(true));
+        assert!(
+            ui.send(key(Named::Space, Modifiers::empty()), AWAY)
+                .is_empty()
+        );
+
+        ui.focus_next();
+        assert!(ui.is_focused());
+        assert_eq!(ui.send(key(Named::Space, Modifiers::empty()), AWAY), [true]);
+        assert!(
+            ui.send_taken(key(Named::Space, Modifiers::empty()))
+                .is_empty(),
+            "a key that another widget took"
+        );
+        assert!(
+            ui.send(key(Named::Enter, Modifiers::empty()), AWAY)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_focused_checkbox_rings_its_box_until_a_press() {
+        let mut ui = Harness::new(checkbox(true));
+        assert!(ui.rings().is_empty());
+
+        ui.focus_next();
+        let rings = ui.rings();
+        assert_eq!(rings.len(), 1);
+        let ring = rings[0];
+        assert_eq!(ring.width, ring.height, "the box, not the label");
+        assert!(ring.width < ui.bounds().width);
+
+        assert!(ui.redraws_after(press()));
+        assert!(ui.rings().is_empty());
     }
 }

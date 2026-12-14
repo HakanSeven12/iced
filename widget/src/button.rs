@@ -30,6 +30,7 @@ use crate::core::{
     Background, Color, Element, Event, Layout, Length, Padding, Rectangle, Shadow, Shell, Size,
     Theme, Vector, Widget,
 };
+use crate::keyboard_focus::{self as focus, Focus};
 
 /// A generic widget that produces a message when pressed.
 ///
@@ -195,6 +196,7 @@ where
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct State {
     is_pressed: bool,
+    focus: Focus,
 }
 
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -247,6 +249,12 @@ where
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
+        tree.state.downcast_mut::<State>().focus.operate(
+            self.on_press.is_some(),
+            layout.bounds(),
+            operation,
+        );
+
         operation.container(None, layout.bounds());
         operation.traverse(&mut |operation| {
             self.content.as_widget_mut().operate(
@@ -277,6 +285,18 @@ where
             shell,
             viewport,
         );
+
+        // Before the capture check: a press anywhere ends the focus.
+        match tree.state.downcast_mut::<State>().focus.update(event, true) {
+            focus::Outcome::Unfocused => shell.request_redraw(),
+            focus::Outcome::Activated if !shell.is_event_captured() => {
+                if let Some(on_press) = &self.on_press {
+                    shell.publish(on_press.get());
+                    shell.capture_event();
+                }
+            }
+            _ => {}
+        }
 
         if shell.is_event_captured() {
             return;
@@ -389,6 +409,13 @@ where
             cursor,
             &viewport,
         );
+
+        tree.state.downcast_ref::<State>().focus.draw(
+            renderer,
+            bounds,
+            style.border.radius,
+            style.focus_ring,
+        );
     }
 
     fn mouse_interaction(
@@ -475,6 +502,9 @@ pub struct Style {
     pub shadow: Shadow,
     /// Whether the button should be snapped to the pixel grid.
     pub snap: bool,
+    /// The [`Color`] of the ring drawn inside the button while it has the
+    /// keyboard focus; `None` draws no ring.
+    pub focus_ring: Option<Color>,
 }
 
 impl Style {
@@ -495,6 +525,7 @@ impl Default for Style {
             border: Border::default(),
             shadow: Shadow::default(),
             snap: renderer::CRISP,
+            focus_ring: None,
         }
     }
 }
@@ -722,5 +753,64 @@ fn disabled(style: Style) -> Style {
             .map(|background| background.scale_alpha(0.5)),
         text_color: style.text_color.scale_alpha(0.5),
         ..style
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Space;
+    use crate::core::keyboard::Modifiers;
+    use crate::core::keyboard::key::Named;
+    use crate::keyboard_focus::testing::*;
+
+    fn button(on_press: bool) -> Button<'static, u8, crate::Theme, Recorder> {
+        Button::new(Space::new().width(40).height(20))
+            .on_press_maybe(on_press.then_some(1))
+            .style(|_, _| Style {
+                border: border::rounded(4),
+                focus_ring: Some(RING),
+                ..Style::default()
+            })
+    }
+
+    #[test]
+    fn a_button_with_on_press_is_focusable_and_a_disabled_one_is_not() {
+        assert_eq!(Harness::new(button(true)).focusables(), 1);
+        assert_eq!(Harness::new(button(false)).focusables(), 0);
+    }
+
+    #[test]
+    fn space_and_enter_press_the_focused_button() {
+        let mut ui = Harness::new(button(true));
+        assert!(
+            ui.send(key(Named::Space, Modifiers::empty()), AWAY)
+                .is_empty(),
+            "no focus, no press"
+        );
+
+        ui.focus_next();
+        assert!(ui.is_focused());
+        assert_eq!(ui.send(key(Named::Space, Modifiers::empty()), AWAY), [1]);
+        assert_eq!(ui.send(key(Named::Enter, Modifiers::empty()), AWAY), [1]);
+        assert!(
+            ui.send_taken(key(Named::Space, Modifiers::empty()))
+                .is_empty(),
+            "a key that another widget took"
+        );
+    }
+
+    #[test]
+    fn the_focused_button_draws_the_ring_until_a_press() {
+        let mut ui = Harness::new(button(true));
+        assert!(ui.rings().is_empty());
+
+        ui.focus_next();
+        assert_eq!(ui.rings(), [ui.bounds()]);
+        assert_eq!(ui.ring_radius(), Some(border::Radius::new(4)));
+
+        assert!(ui.redraws_after(press()));
+        assert!(!ui.is_focused());
+        assert!(ui.rings().is_empty());
     }
 }
