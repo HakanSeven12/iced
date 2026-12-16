@@ -80,6 +80,7 @@ where
     height: Length,
     padding: Padding,
     clip: bool,
+    focusable: bool,
     class: Theme::Class<'a>,
     status: Option<Status>,
 }
@@ -114,6 +115,7 @@ where
             height: Length::Fit,
             padding: DEFAULT_PADDING,
             clip: false,
+            focusable: true,
             class: Theme::default(),
             status: None,
         }
@@ -171,6 +173,18 @@ where
     /// overflow.
     pub fn clip(mut self, clip: bool) -> Self {
         self.clip = clip;
+        self
+    }
+
+    /// Sets whether the [`Button`] can take the keyboard focus. It can by
+    /// default, while it is enabled.
+    ///
+    /// Useful for the rows of a list or the cells of a grid, which have keys
+    /// of their own: a focus step then passes over them instead of stopping
+    /// on each one. A press still works, and so does the focus of a widget in
+    /// the contents.
+    pub fn focusable(mut self, focusable: bool) -> Self {
+        self.focusable = focusable;
         self
     }
 
@@ -250,7 +264,7 @@ where
         operation: &mut dyn Operation,
     ) {
         tree.state.downcast_mut::<State>().focus.operate(
-            self.on_press.is_some(),
+            self.focusable && self.on_press.is_some(),
             layout.bounds(),
             operation,
         );
