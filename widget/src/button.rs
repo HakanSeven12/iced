@@ -795,6 +795,26 @@ mod tests {
     }
 
     #[test]
+    fn a_button_that_is_not_focusable_is_no_stop_but_takes_a_click() {
+        let mut ui = Harness::new(button(true).focusable(false));
+        assert_eq!(ui.focusables(), 0);
+        ui.focus_next();
+        assert!(!ui.is_focused());
+
+        let over = ui.bounds().center();
+        let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        assert!(ui.send(press(), over).is_empty());
+        assert_eq!(ui.send(release, over), [1]);
+    }
+
+    #[test]
+    fn a_field_in_a_button_that_is_not_focusable_is_still_a_stop() {
+        let field = crate::TextInput::<u8, crate::Theme, Recorder>::new("", "").on_input(|_| 2);
+        let row = Button::new(field).on_press(1).focusable(false);
+        assert_eq!(Harness::new(row).focusables(), 1);
+    }
+
+    #[test]
     fn space_and_enter_press_the_focused_button() {
         let mut ui = Harness::new(button(true));
         assert!(
