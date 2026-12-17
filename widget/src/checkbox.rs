@@ -454,7 +454,13 @@ where
             tree.state
                 .downcast_ref::<State<Renderer::Paragraph>>()
                 .focus
-                .draw(renderer, bounds, style.border.radius, style.focus_ring);
+                .draw(
+                    renderer,
+                    bounds,
+                    style.border.radius,
+                    style.focus_ring,
+                    style.text_color.unwrap_or(defaults.text_color),
+                );
         }
 
         if self.label.is_none() {
@@ -575,7 +581,7 @@ pub struct Style {
     /// The text [`Color`] of the checkbox.
     pub text_color: Option<Color>,
     /// The [`Color`] of the ring drawn inside the box while the checkbox has
-    /// the keyboard focus; `None` draws no ring.
+    /// the keyboard focus; `None` draws it in the color of the label.
     pub focus_ring: Option<Color>,
 }
 
@@ -812,5 +818,32 @@ mod tests {
 
         assert!(ui.redraws_after(press()));
         assert!(ui.rings().is_empty());
+    }
+
+    #[test]
+    fn the_default_style_draws_the_ring_in_the_color_of_the_label() {
+        let text = Color::from_rgb(0.0, 0.5, 0.0);
+        let label = Color::from_rgb(0.0, 0.0, 0.5);
+
+        let mut ui = Harness::new(
+            Checkbox::new(false)
+                .label("Label")
+                .on_toggle(|checked| checked),
+        );
+        assert!(ui.ring_colors(text).is_empty());
+        ui.focus_next();
+        assert_eq!(ui.ring_colors(text), vec![text]);
+
+        let mut ui = Harness::new(
+            Checkbox::new(false)
+                .label("Label")
+                .on_toggle(|checked| checked)
+                .style(move |theme, status| Style {
+                    text_color: Some(label),
+                    ..primary(theme, status)
+                }),
+        );
+        ui.focus_next();
+        assert_eq!(ui.ring_colors(text), vec![label]);
     }
 }

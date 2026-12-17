@@ -415,6 +415,7 @@ where
             bounds,
             style.border.radius,
             style.focus_ring,
+            style.text_color,
         );
     }
 
@@ -503,7 +504,7 @@ pub struct Style {
     /// Whether the button should be snapped to the pixel grid.
     pub snap: bool,
     /// The [`Color`] of the ring drawn inside the button while it has the
-    /// keyboard focus; `None` draws no ring.
+    /// keyboard focus; `None` draws it in the button's text color.
     pub focus_ring: Option<Color>,
 }
 
@@ -812,5 +813,22 @@ mod tests {
         assert!(ui.redraws_after(press()));
         assert!(!ui.is_focused());
         assert!(ui.rings().is_empty());
+    }
+
+    #[test]
+    fn a_style_with_no_ring_color_draws_the_ring_in_the_text_color() {
+        let label = Color::from_rgb(0.0, 0.0, 0.5);
+        let mut ui = Harness::new(
+            Button::new(Space::new().width(40).height(20))
+                .on_press(1_u8)
+                .style(move |_, _| Style {
+                    text_color: label,
+                    ..Style::default()
+                }),
+        );
+        assert!(ui.ring_colors(Color::from_rgb(0.0, 0.5, 0.0)).is_empty());
+
+        ui.focus_next();
+        assert_eq!(ui.ring_colors(Color::from_rgb(0.0, 0.5, 0.0)), vec![label]);
     }
 }

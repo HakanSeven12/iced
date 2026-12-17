@@ -461,7 +461,13 @@ where
             tree.state
                 .downcast_ref::<State<Renderer::Paragraph>>()
                 .focus
-                .draw(renderer, bounds, (size / 2.0).into(), style.focus_ring);
+                .draw(
+                    renderer,
+                    bounds,
+                    (size / 2.0).into(),
+                    style.focus_ring,
+                    style.text_color.unwrap_or(defaults.text_color),
+                );
         }
 
         {
@@ -541,7 +547,8 @@ pub struct Style {
     /// The text [`Color`] of the radio button.
     pub text_color: Option<Color>,
     /// The [`Color`] of the ring drawn inside the circle while the radio
-    /// button has the keyboard focus; `None` draws no ring.
+    /// button has the keyboard focus; `None` draws it in the color of the
+    /// label.
     pub focus_ring: Option<Color>,
 }
 
@@ -658,5 +665,25 @@ mod tests {
 
         assert!(ui.redraws_after(press()));
         assert!(ui.rings().is_empty());
+    }
+
+    #[test]
+    fn the_default_style_draws_the_ring_in_the_color_of_the_label() {
+        let text = Color::from_rgb(0.0, 0.5, 0.0);
+        let label = Color::from_rgb(0.0, 0.0, 0.5);
+
+        let mut ui = Harness::new(Radio::new("Label", 1_u8, Some(2), |value| value));
+        assert!(ui.ring_colors(text).is_empty());
+        ui.focus_next();
+        assert_eq!(ui.ring_colors(text), vec![text]);
+
+        let mut ui = Harness::new(Radio::new("Label", 1_u8, Some(2), |value| value).style(
+            move |theme, status| Style {
+                text_color: Some(label),
+                ..default(theme, status)
+            },
+        ));
+        ui.focus_next();
+        assert_eq!(ui.ring_colors(text), vec![label]);
     }
 }

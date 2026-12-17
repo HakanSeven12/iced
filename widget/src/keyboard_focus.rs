@@ -84,18 +84,22 @@ impl Focus {
     }
 
     /// Draws the focus ring over `bounds` in `color`, while the widget has
-    /// the focus. The ring is inside `bounds`, so a parent that clips its
-    /// children does not cut it.
+    /// the focus. With no `color` the ring takes `text_color`, the color of
+    /// the widget's own text, so that every style shows the focus and the
+    /// ring stands out where the text does. The ring is inside `bounds`, so a
+    /// parent that clips its children does not cut it.
     pub(crate) fn draw<Renderer: renderer::Renderer>(
         self,
         renderer: &mut Renderer,
         bounds: Rectangle,
         radius: border::Radius,
         color: Option<Color>,
+        text_color: Color,
     ) {
-        let Some(color) = color.filter(|_| self.is_focused) else {
+        if !self.is_focused {
             return;
-        };
+        }
+        let color = color.unwrap_or(text_color);
 
         renderer.fill_quad(
             renderer::Quad {
@@ -325,26 +329,37 @@ pub(crate) mod testing {
             self.ring_quads().first().map(|quad| quad.border.radius)
         }
 
+        /// The colors of the rings drawn while the parent gives
+        /// `text_color`: the quads with the ring's width.
+        pub(crate) fn ring_colors(&self, text_color: Color) -> Vec<Color> {
+            self.quads(text_color)
+                .into_iter()
+                .filter(|quad| quad.border.width == RING_WIDTH)
+                .map(|quad| quad.border.color)
+                .collect()
+        }
+
         fn ring_quads(&self) -> Vec<renderer::Quad> {
+            self.quads(Color::BLACK)
+                .into_iter()
+                .filter(|quad| quad.border.color == RING && quad.border.width == RING_WIDTH)
+                .collect()
+        }
+
+        fn quads(&self, text_color: Color) -> Vec<renderer::Quad> {
             let mut renderer = Recorder::default();
 
             self.element.as_widget().draw(
                 &self.tree,
                 &mut renderer,
                 &Theme::Light,
-                &renderer::Style {
-                    text_color: Color::BLACK,
-                },
+                &renderer::Style { text_color },
                 Layout::new(&self.node),
                 mouse::Cursor::Unavailable,
                 &Rectangle::with_size(Size::new(200.0, 40.0)),
             );
 
-            renderer
-                .quads
-                .into_iter()
-                .filter(|quad| quad.border.color == RING && quad.border.width == RING_WIDTH)
-                .collect()
+            renderer.quads
         }
 
         /// The bounds of the widget.
