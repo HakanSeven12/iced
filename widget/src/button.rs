@@ -80,6 +80,7 @@ where
     height: Length,
     padding: Padding,
     clip: bool,
+    focusable: bool,
     class: Theme::Class<'a>,
     status: Option<Status>,
 }
@@ -114,6 +115,7 @@ where
             height: Length::Fit,
             padding: DEFAULT_PADDING,
             clip: false,
+            focusable: true,
             class: Theme::default(),
             status: None,
         }
@@ -171,6 +173,18 @@ where
     /// overflow.
     pub fn clip(mut self, clip: bool) -> Self {
         self.clip = clip;
+        self
+    }
+
+    /// Sets whether the [`Button`] can take the keyboard focus. It can by
+    /// default, while it is enabled.
+    ///
+    /// Useful for the rows of a list or the cells of a grid, which have keys
+    /// of their own: a focus step then passes over them instead of stopping
+    /// on each one. A press still works, and so does the focus of a widget in
+    /// the contents.
+    pub fn focusable(mut self, focusable: bool) -> Self {
+        self.focusable = focusable;
         self
     }
 
@@ -250,7 +264,7 @@ where
         operation: &mut dyn Operation,
     ) {
         tree.state.downcast_mut::<State>().focus.operate(
-            self.on_press.is_some(),
+            self.focusable && self.on_press.is_some(),
             layout.bounds(),
             operation,
         );
@@ -779,6 +793,26 @@ mod tests {
     fn a_button_with_on_press_is_focusable_and_a_disabled_one_is_not() {
         assert_eq!(Harness::new(button(true)).focusables(), 1);
         assert_eq!(Harness::new(button(false)).focusables(), 0);
+    }
+
+    #[test]
+    fn a_button_that_is_not_focusable_is_no_stop_but_takes_a_click() {
+        let mut ui = Harness::new(button(true).focusable(false));
+        assert_eq!(ui.focusables(), 0);
+        ui.focus_next();
+        assert!(!ui.is_focused());
+
+        let over = ui.bounds().center();
+        let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        assert!(ui.send(press(), over).is_empty());
+        assert_eq!(ui.send(release, over), [1]);
+    }
+
+    #[test]
+    fn a_field_in_a_button_that_is_not_focusable_is_still_a_stop() {
+        let field = crate::TextInput::<u8, crate::Theme, Recorder>::new("", "").on_input(|_| 2);
+        let row = Button::new(field).on_press(1).focusable(false);
+        assert_eq!(Harness::new(row).focusables(), 1);
     }
 
     #[test]
