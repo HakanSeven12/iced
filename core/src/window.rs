@@ -4,6 +4,7 @@ pub mod screenshot;
 pub mod settings;
 
 mod direction;
+mod drag;
 mod event;
 mod id;
 mod level;
@@ -13,6 +14,7 @@ mod redraw_request;
 mod user_attention;
 
 pub use direction::Direction;
+pub use drag::{Drag, DragOutcome};
 pub use event::Event;
 pub use icon::Icon;
 pub use id::Id;

@@ -51,29 +51,41 @@ pub enum Event {
     ///
     /// When the user hovers multiple files at once, this event will be emitted
     /// for each file separately.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **Wayland:** Not implemented.
     FileHovered(PathBuf),
 
     /// A file has been dropped into the window.
     ///
     /// When the user drops multiple files at once, this event will be emitted
     /// for each file separately.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **Wayland:** Not implemented.
     FileDropped(PathBuf),
 
     /// A file was hovered, but has exited the window.
     ///
     /// There will be a single `FilesHoveredLeft` event triggered even if
     /// multiple files were hovered.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **Wayland:** Not implemented.
     FilesHoveredLeft,
+
+    /// A drag-and-drop operation entered the window.
+    DragEntered {
+        /// MIME types advertised by the drag source.
+        mime_types: Vec<String>,
+        /// Cursor position in logical window coordinates.
+        position: Point,
+    },
+
+    /// An active drag-and-drop operation moved within the window.
+    DragMoved(Point),
+
+    /// An active drag-and-drop operation left the window.
+    DragLeft,
+
+    /// A drag-and-drop payload was dropped onto the window.
+    DragDropped {
+        /// Accepted MIME type of the dropped payload.
+        mime: String,
+        /// Raw payload bytes.
+        data: Vec<u8>,
+        /// Drop position in logical window coordinates.
+        position: Point,
+    },
 }
