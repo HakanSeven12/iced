@@ -244,7 +244,7 @@ wasmtimer = "0.4.2"
 web-sys = "=0.3.85"
 web-time = "1.1"
 wgpu = { version = "29", default-features = false, features = ["std", "wgsl"] }
-winit = { git = "https://github.com/HakanSeven12/winit.git", rev = "e33d7a0c17b4be3eda5bb4a2b8232054bbc75ce8", default-features = false, features = ["rwh_06"] }
+winit = { git = "https://github.com/yunusdede9-cyber/winit.git", rev = "48d1aeecf3676a714404ce52f548bf4be821ddc4", default-features = false, features = ["rwh_06"] }
 
 [workspace.lints.rust]
 rust_2018_idioms = { level = "deny", priority = -1 }

@@ -19,7 +19,7 @@ debug = ["iced_debug/enable"]
 sysinfo = ["dep:sysinfo"]
 unconditional-rendering = []
 linux-theme-detection = ["dep:mundy", "mundy/async-io", "mundy/color-scheme"]
-image = ["iced_runtime/image", "arboard/image-data"]
+image = ["iced_runtime/image", "arboard/image-data", "dep:image"]
 x11 = ["winit/x11"]
 wayland = ["winit/wayland", "winit/wayland-dlopen", "winit/wayland-csd-adwaita", "arboard/wayland-data-control"]
 
@@ -39,6 +39,7 @@ sysinfo.optional = true
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
 arboard.workspace = true
+image = { workspace = true, optional = true, features = ["png"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys.workspace = true
