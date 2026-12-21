@@ -187,7 +187,13 @@ impl Compositor {
                     label: Some("iced_wgpu::window::compositor device descriptor"),
                     required_features,
                     required_limits: required_limits.clone(),
-                    memory_hints: wgpu::MemoryHints::MemoryUsage,
+                    // Fixed 8 MiB blocks. `MemoryUsage` grows them to 64 MiB, and a
+                    // block stays while any small long-lived allocation sits in it;
+                    // on Windows each device block is also backed by committed
+                    // system memory. Larger resources get a block of their own.
+                    memory_hints: wgpu::MemoryHints::Manual {
+                        suballocated_device_memory_block_size: (8 << 20)..(8 << 20),
+                    },
                     trace: wgpu::Trace::Off,
                     experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 })
