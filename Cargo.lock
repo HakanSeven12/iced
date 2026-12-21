@@ -1331,7 +1331,7 @@ dependencies = [
 [[package]]
 name = "dpi"
 version = "0.1.1"
-source = "git+https://github.com/HakanSeven12/winit.git?rev=e33d7a0c17b4be3eda5bb4a2b8232054bbc75ce8#e33d7a0c17b4be3eda5bb4a2b8232054bbc75ce8"
+source = "git+https://github.com/yunusdede9-cyber/winit.git?rev=48d1aeecf3676a714404ce52f548bf4be821ddc4#48d1aeecf3676a714404ce52f548bf4be821ddc4"
 
 [[package]]
 name = "dtor"
@@ -2497,6 +2497,7 @@ dependencies = [
  "iced_debug",
  "iced_program",
  "iced_runtime",
+ "image",
  "log",
  "mundy",
  "objc2 0.5.2",
@@ -7247,7 +7248,7 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 [[package]]
 name = "winit"
 version = "0.30.8"
-source = "git+https://github.com/HakanSeven12/winit.git?rev=e33d7a0c17b4be3eda5bb4a2b8232054bbc75ce8#e33d7a0c17b4be3eda5bb4a2b8232054bbc75ce8"
+source = "git+https://github.com/yunusdede9-cyber/winit.git?rev=48d1aeecf3676a714404ce52f548bf4be821ddc4#48d1aeecf3676a714404ce52f548bf4be821ddc4"
 dependencies = [
  "ahash",
  "android-activity",
