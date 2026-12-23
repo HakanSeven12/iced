@@ -1,0 +1,19 @@
+[package]
+name = "cryoglyph"
+description = "Fast, simple 2D text rendering for wgpu. A fork of glyphon for iced."
+version = "0.1.0"
+edition = "2024"
+authors = ["Héctor Ramón Jiménez <hector@hecrj.dev>"]
+repository = "https://github.com/iced-rs/cryoglyph"
+license = "MIT OR Apache-2.0 OR Zlib"
+
+# Vendored from iced-rs/cryoglyph 53ba3e879539d19ed8162942126a977ec896cc3b
+# (examples, benches and their dev-dependencies left out). Local change:
+# the shader drops `@invariant` on OpenGL, see `src/cache.rs`.
+
+[dependencies]
+wgpu = { version = "29", default-features = false, features = ["wgsl"] }
+etagere = "0.2"
+cosmic-text = "0.19"
+lru = { version = "0.16", default-features = false }
+rustc-hash = "2"
