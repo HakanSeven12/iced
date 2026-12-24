@@ -322,6 +322,14 @@ fn render<'a>(
                 &mut render_pass,
             );
         }
+
+        // On OpenGL the resolve at the end of the pass only reaches the last
+        // scissor rectangle; the rest of the target keeps an earlier frame.
+        // See https://github.com/gfx-rs/wgpu/issues/10620
+        if let Some((state, _pipeline)) = &msaa {
+            let size = state.target_size();
+            render_pass.set_scissor_rect(0, 0, size.width, size.height);
+        }
     }
 
     if let Some((state, pipeline)) = msaa {
