@@ -1,3 +1,4 @@
+use crate::core;
 use crate::subscription::{Event, Hasher, Recipe};
 use crate::{BoxFuture, MaybeSend};
 
@@ -22,7 +23,23 @@ pub struct Tracker {
 #[derive(Debug)]
 pub struct Execution {
     _cancel: futures::channel::oneshot::Sender<()>,
-    listener: Option<futures::channel::mpsc::Sender<Event>>,
+    listener: Option<mpsc::UnboundedSender<Event>>,
+}
+
+/// How many events a subscription may leave unread before the ones that a
+/// later event makes out of date are no longer queued.
+const MAX_BACKLOG: usize = 100;
+
+/// Whether a later event of the same kind says all that this one does.
+fn is_superseded(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Interaction {
+            event: core::Event::Mouse(core::mouse::Event::CursorMoved { .. })
+                | core::Event::Window(core::window::Event::RedrawRequested(_)),
+            ..
+        }
+    )
 }
 
 impl Tracker {
@@ -83,7 +100,7 @@ impl Tracker {
             let (cancel, mut canceled) = futures::channel::oneshot::channel();
 
             // TODO: Use bus if/when it supports async
-            let (event_sender, event_receiver) = futures::channel::mpsc::channel(100);
+            let (event_sender, event_receiver) = mpsc::unbounded();
 
             let mut receiver = receiver.clone();
             let mut stream = recipe.stream(event_receiver.boxed());
@@ -131,15 +148,101 @@ impl Tracker {
     /// This method publishes the given event to all the subscription streams
     /// currently open.
     ///
+    /// A key or a button press always arrives, however far behind the
+    /// subscription is. Only cursor moves and redraw requests are left out
+    /// when it has many events to read.
+    ///
     /// [`Recipe::stream`]: crate::subscription::Recipe::stream
     pub fn broadcast(&mut self, event: Event) {
+        let is_superseded = is_superseded(&event);
+
         self.subscriptions
-            .values_mut()
-            .filter_map(|connection| connection.listener.as_mut())
+            .values()
+            .filter_map(|connection| connection.listener.as_ref())
+            .filter(|listener| !is_superseded || listener.len() < MAX_BACKLOG)
             .for_each(|listener| {
-                if let Err(error) = listener.try_send(event.clone()) {
+                if let Err(error) = listener.unbounded_send(event.clone()) {
                     log::warn!("Error sending event to subscription: {error:?}");
                 }
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::event::Status;
+    use crate::core::{Point, keyboard, mouse, window};
+    use crate::event;
+    use crate::subscription;
+
+    use futures::{FutureExt, StreamExt};
+
+    fn typed(character: char) -> core::Event {
+        let key = keyboard::Key::Character(character.to_string().into());
+
+        core::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::default(),
+            text: Some(character.to_string().into()),
+            repeat: false,
+        })
+    }
+
+    fn received(events: impl Iterator<Item = core::Event>) -> Vec<core::Event> {
+        let (sender, receiver) = mpsc::unbounded();
+        let mut tracker = Tracker::new();
+        let listener = event::listen_with(|event, _status, _window| Some(event));
+        let executions = tracker.update(subscription::into_recipes(listener).into_iter(), sender);
+
+        // The application is busy: nothing reads the events yet.
+        for event in events {
+            tracker.broadcast(Event::Interaction {
+                window: window::Id::unique(),
+                event,
+                status: Status::Ignored,
+            });
+        }
+
+        for execution in tracker.subscriptions.values_mut() {
+            execution.listener = None;
+        }
+
+        for execution in executions {
+            execution
+                .now_or_never()
+                .expect("every event is there to read");
+        }
+
+        receiver
+            .collect()
+            .now_or_never()
+            .expect("every message is there to read")
+    }
+
+    #[test]
+    fn every_key_typed_while_the_application_is_busy_arrives() {
+        let text: Vec<_> = ('a'..='z').cycle().take(500).map(typed).collect();
+
+        assert_eq!(received(text.clone().into_iter()), text);
+    }
+
+    #[test]
+    fn cursor_moves_do_not_pile_up_while_the_application_is_busy() {
+        let moves = (0..10_000).map(|x| {
+            core::Event::Mouse(mouse::Event::CursorMoved {
+                position: Point::new(x as f32, 0.0),
+            })
+        });
+
+        let events = received(moves.chain([typed('a')]));
+
+        assert_eq!(events.len(), MAX_BACKLOG + 1);
+        assert_eq!(events.last(), Some(&typed('a')));
     }
 }
