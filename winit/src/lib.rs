@@ -1695,13 +1695,34 @@ fn run_action<'a, P, C>(
             }
             window::Action::Resize(id, size) => {
                 if let Some(window) = window_manager.get_mut(id) {
-                    let _ = window.raw.request_inner_size(
+                    let applied = window.raw.request_inner_size(
                         winit::dpi::LogicalSize {
                             width: size.width,
                             height: size.height,
                         }
                         .to_physical::<f32>(f64::from(window.state.scale_factor())),
                     );
+
+                    // A size returned here is already in effect, and winit sends
+                    // no `Resized` for it (Wayland). It may also be the size the
+                    // window had, when the request was ignored.
+                    if let Some(new_size) = applied
+                        && Size::new(new_size.width, new_size.height)
+                            != window.state.physical_size()
+                    {
+                        let resized = winit::event::WindowEvent::Resized(new_size);
+
+                        window.state.update(program, &window.raw, &resized);
+                        window.raw.request_redraw();
+
+                        if let Some(event) = conversion::window_event(
+                            resized,
+                            window.state.scale_factor(),
+                            window.state.modifiers(),
+                        ) {
+                            events.push((id, event));
+                        }
+                    }
                 }
             }
             window::Action::SetMinSize(id, size) => {
