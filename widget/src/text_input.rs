@@ -893,10 +893,10 @@ where
 
                             let content = match &state.is_pasting {
                                 Some(Paste::Pasting(content)) => content,
-                                Some(Paste::Reading) => return,
-                                None => {
+                                Some(Paste::Reading { is_held: true }) => return,
+                                Some(Paste::Reading { is_held: false }) | None => {
                                     shell.read_clipboard(clipboard::Kind::Text);
-                                    state.is_pasting = Some(Paste::Reading);
+                                    state.is_pasting = Some(Paste::Reading { is_held: true });
                                     return;
                                 }
                             };
@@ -1142,11 +1142,14 @@ where
                 if state.is_focused.is_some()
                     && let keyboard::Key::Character("v") = key.as_ref()
                 {
-                    state.is_pasting = None;
                     shell.capture_event();
                 }
 
-                state.is_pasting = None;
+                // The clipboard may answer after the key is released
+                state.is_pasting = match state.is_pasting {
+                    Some(Paste::Reading { .. }) => Some(Paste::Reading { is_held: false }),
+                    Some(Paste::Pasting(_)) | None => None,
+                };
             }
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                 let state = state::<Renderer>(tree);
@@ -1165,9 +1168,9 @@ where
                 };
 
                 if let clipboard::Content::Text(text) = content.as_ref()
-                    && let Some(Paste::Reading) = state.is_pasting
+                    && let Some(Paste::Reading { is_held }) = state.is_pasting
                 {
-                    state.is_pasting = Some(Paste::Pasting(Value::new(text)));
+                    state.is_pasting = is_held.then(|| Paste::Pasting(Value::new(text)));
 
                     let mut editor = Editor::new(&mut self.value, &mut state.cursor);
                     editor.paste(Value::new(text));
@@ -1400,7 +1403,9 @@ enum Drag {
 
 #[derive(Debug, Clone)]
 enum Paste {
-    Reading,
+    /// The clipboard was asked for its contents and has not answered yet.
+    Reading { is_held: bool },
+    /// The contents, pasted again while the keys are held.
     Pasting(Value),
 }
 
@@ -1783,5 +1788,121 @@ mod tests {
 
         let (_, is_focused) = operate(&mut input, true, focusable::unfocus::<()>());
         assert!(!is_focused);
+    }
+
+    /// Sends `events` to a focused, empty input and gives what it was asked to
+    /// read and what it published.
+    fn send(events: &[Event]) -> (usize, Vec<String>) {
+        let mut input: TextInput<'_, String, Theme, ()> =
+            TextInput::new("", "").on_input(std::convert::identity);
+        let mut tree = Tree::new(&input as &dyn Widget<String, Theme, ()>);
+        tree.state.downcast_mut::<State<()>>().focus();
+        let node = layout::Node::with_children(
+            Size::new(100.0, 20.0),
+            vec![layout::Node::new(Size::new(100.0, 20.0))],
+        );
+        let mut reads = 0;
+        let mut messages = Vec::new();
+
+        for event in events {
+            let mut shell = Shell::new(
+                &window::Headless,
+                crate::core::shell::Waker::noop(),
+                &mut messages,
+            );
+            Widget::<String, Theme, ()>::update(
+                &mut input,
+                &mut tree,
+                event,
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &(),
+                &mut shell,
+                &Rectangle::with_size(Size::INFINITE),
+            );
+            reads += shell.clipboard_mut().reads.len();
+        }
+
+        (reads, messages)
+    }
+
+    fn ctrl_v(is_pressed: bool) -> Event {
+        let key = keyboard::Key::Character("v".into());
+        let physical_key = key::Physical::Code(key::Code::KeyV);
+        let location = keyboard::Location::Standard;
+        let modifiers = keyboard::Modifiers::COMMAND;
+
+        Event::Keyboard(if is_pressed {
+            keyboard::Event::KeyPressed {
+                modified_key: key.clone(),
+                key,
+                physical_key,
+                location,
+                modifiers,
+                text: None,
+                repeat: false,
+            }
+        } else {
+            keyboard::Event::KeyReleased {
+                modified_key: key.clone(),
+                key,
+                physical_key,
+                location,
+                modifiers,
+            }
+        })
+    }
+
+    fn clipboard_has(text: &str) -> Event {
+        Event::Clipboard(clipboard::Event::Read(Ok(std::sync::Arc::new(
+            clipboard::Content::Text(text.to_owned()),
+        ))))
+    }
+
+    fn holding_ctrl() -> Event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(
+            keyboard::Modifiers::COMMAND,
+        ))
+    }
+
+    #[test]
+    fn a_paste_lands_when_the_clipboard_answers_after_the_key_is_released() {
+        let (reads, messages) = send(&[
+            holding_ctrl(),
+            ctrl_v(true),
+            ctrl_v(false),
+            clipboard_has("a"),
+        ]);
+
+        assert_eq!((reads, messages), (1, vec!["a".to_owned()]));
+    }
+
+    #[test]
+    fn the_next_paste_asks_the_clipboard_again() {
+        let (reads, messages) = send(&[
+            holding_ctrl(),
+            ctrl_v(true),
+            ctrl_v(false),
+            clipboard_has("a"),
+            ctrl_v(true),
+            clipboard_has("b"),
+        ]);
+
+        assert_eq!(reads, 2);
+        assert_eq!(messages.len(), 2);
+        assert!(messages[1].contains('b'));
+    }
+
+    #[test]
+    fn holding_the_keys_pastes_the_same_contents_again() {
+        let (reads, messages) = send(&[
+            holding_ctrl(),
+            ctrl_v(true),
+            clipboard_has("a"),
+            ctrl_v(true),
+        ]);
+
+        assert_eq!(reads, 1);
+        assert_eq!(messages.len(), 2);
     }
 }
