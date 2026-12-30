@@ -279,6 +279,10 @@ impl State {
         Transformation::orthographic(targets.size.width, targets.size.height)
     }
 
+    pub fn target_size(&self) -> Size<u32> {
+        self.targets.as_ref().expect("MSAA targets").size
+    }
+
     pub fn render_pass<'a>(&self, encoder: &'a mut wgpu::CommandEncoder) -> wgpu::RenderPass<'a> {
         let targets = self.targets.as_ref().expect("MSAA targets");
 
